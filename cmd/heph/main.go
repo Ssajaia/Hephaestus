@@ -1,0 +1,56 @@
+// Command heph runs the Heph local quality platform.
+package main
+
+import (
+	"context"
+	"errors"
+	"flag"
+	"fmt"
+	"log/slog"
+	"os"
+	"os/signal"
+	"syscall"
+
+	"github.com/ssajaia/hephaestus/internal/config"
+	"github.com/ssajaia/hephaestus/internal/database"
+	"github.com/ssajaia/hephaestus/internal/projects"
+	"github.com/ssajaia/hephaestus/internal/server"
+)
+
+func main() {
+	if err := run(); err != nil {
+		if errors.Is(err, flag.ErrHelp) {
+			os.Exit(0)
+		}
+		fmt.Fprintln(os.Stderr, "heph: error:", err)
+		os.Exit(1)
+	}
+}
+
+func run() error {
+	cfg, err := config.Load(os.Args[1:], os.Getenv)
+	if err != nil {
+		return err
+	}
+	log := slog.New(slog.NewTextHandler(os.Stderr, &slog.HandlerOptions{Level: slog.LevelInfo}))
+
+	if !cfg.IsLoopback() {
+		log.Warn("binding to a non-loopback address; Heph has no authentication and anyone who can reach this address can register paths on this machine", "host", cfg.Host)
+	}
+
+	db, err := database.Open(cfg.DBPath)
+	if err != nil {
+		return err
+	}
+	defer db.Close()
+	log.Info("database ready", "path", cfg.DBPath)
+
+	srv, err := server.New(projects.NewService(db), log, cfg.IsLoopback())
+	if err != nil {
+		return err
+	}
+
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+	return server.Run(ctx, cfg.Addr(), srv, log)
+}
