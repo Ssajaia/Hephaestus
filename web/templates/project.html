@@ -1,0 +1,23 @@
+{{define "content"}}{{with .Data}}
+<nav class="crumbs"><a href="/projects">Projects</a><span>/</span><span>{{.Name}}</span></nav>
+<header class="page-head">
+  <h1>{{.Name}}</h1>
+  <button class="btn danger" type="button" data-remove-project="{{.ID}}" data-name="{{.Name}}">Remove registration</button>
+</header>
+
+{{if not .Exists}}
+<div class="notice warn">The registered directory no longer exists or is not accessible.</div>
+{{end}}
+
+<section class="panel">
+  <dl class="details">
+    <dt>ID</dt><dd class="mono">{{.ID}}</dd>
+    <dt>Name</dt><dd>{{.Name}}</dd>
+    <dt>Path</dt><dd class="mono">{{.Path}}</dd>
+    <dt>Registered</dt><dd>{{date .RegisteredAt}}</dd>
+    <dt>Status</dt><dd>{{if .Exists}}<span class="badge ok">directory found</span>{{else}}<span class="badge warn">missing</span>{{end}}</dd>
+  </dl>
+</section>
+<p class="hint">Removing the registration deletes it from Heph only. The directory and its files are not touched.</p>
+<p class="form-error" role="alert" hidden></p>
+{{end}}{{end}}

@@ -1,0 +1,25 @@
+{{define "content"}}{{with .Data}}
+<header class="page-head">
+  <h1>Dashboard</h1>
+  <a class="btn primary" href="/projects#add">Add project</a>
+</header>
+
+<section class="stats">
+  <div class="stat"><div class="stat-label">Registered projects</div><div class="stat-value">{{.Total}}</div></div>
+  <div class="stat"><div class="stat-label">Missing directories</div><div class="stat-value {{if .Missing}}warn{{end}}">{{.Missing}}</div></div>
+  <div class="stat"><div class="stat-label">Last registered</div><div class="stat-value small">{{if .Latest}}{{.Latest.Name}}<span class="muted"> · {{date .Latest.RegisteredAt}}</span>{{else}}—{{end}}</div></div>
+</section>
+
+<section class="panel">
+  <div class="panel-head"><h2>Projects</h2>{{if .Projects}}<a href="/projects" class="link">Manage</a>{{end}}</div>
+  {{if .Projects}}
+  {{template "project-table" .Projects}}
+  {{else}}
+  <div class="empty">
+    <p class="empty-title">No projects registered</p>
+    <p class="muted">Register an existing local directory to start tracking it in Heph.</p>
+    <a class="btn primary" href="/projects#add">Add project</a>
+  </div>
+  {{end}}
+</section>
+{{end}}{{end}}

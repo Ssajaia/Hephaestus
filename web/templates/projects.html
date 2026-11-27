@@ -1,0 +1,28 @@
+{{define "content"}}
+<header class="page-head"><h1>Projects</h1></header>
+
+<section class="panel" id="add">
+  <div class="panel-head"><h2>Add project</h2></div>
+  <form id="add-project" class="form" novalidate>
+    <label for="path">Absolute directory path</label>
+    <div class="row">
+      <input id="path" name="path" type="text" class="mono" placeholder="/home/you/code/my-project" autocomplete="off" spellcheck="false" required>
+      <button class="btn primary" type="submit">Register</button>
+    </div>
+    <p class="hint">Heph only stores the path. It never modifies or deletes files in the directory.</p>
+    <p class="form-error" role="alert" hidden></p>
+  </form>
+</section>
+
+<section class="panel">
+  <div class="panel-head"><h2>Registered</h2><span class="muted">{{len .Data}}</span></div>
+  {{if .Data}}
+  {{template "project-table" .Data}}
+  {{else}}
+  <div class="empty">
+    <p class="empty-title">No projects registered</p>
+    <p class="muted">Use the form above to register your first project.</p>
+  </div>
+  {{end}}
+</section>
+{{end}}
