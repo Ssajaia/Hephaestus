@@ -42,6 +42,22 @@ var migrations = []string{
 		path          TEXT    NOT NULL UNIQUE,
 		registered_at TEXT    NOT NULL
 	);`,
+	`CREATE TABLE language_analysis (
+		project_id  INTEGER PRIMARY KEY REFERENCES projects(id) ON DELETE CASCADE,
+		status      TEXT    NOT NULL,
+		error       TEXT    NOT NULL DEFAULT '',
+		started_at  TEXT    NOT NULL,
+		analyzed_at TEXT,
+		files       INTEGER NOT NULL DEFAULT 0,
+		skipped     INTEGER NOT NULL DEFAULT 0
+	);`,
+	`CREATE TABLE language_stats (
+		project_id INTEGER NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+		language   TEXT    NOT NULL,
+		bytes      INTEGER NOT NULL,
+		percentage REAL    NOT NULL,
+		PRIMARY KEY (project_id, language)
+	);`,
 }
 
 // Open opens (creating if necessary) the database at path and applies migrations.
