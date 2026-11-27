@@ -13,6 +13,7 @@ import (
 
 	"github.com/ssajaia/hephaestus/internal/config"
 	"github.com/ssajaia/hephaestus/internal/database"
+	"github.com/ssajaia/hephaestus/internal/languages"
 	"github.com/ssajaia/hephaestus/internal/projects"
 	"github.com/ssajaia/hephaestus/internal/server"
 )
@@ -45,7 +46,13 @@ func run() error {
 	defer db.Close()
 	log.Info("database ready", "path", cfg.DBPath)
 
-	srv, err := server.New(projects.NewService(db), log, cfg.IsLoopback())
+	analyzer := languages.NewAnalyzer(db, log)
+	defer analyzer.Close() // runs before db.Close: stops scans first
+	if err := analyzer.Resume(context.Background()); err != nil {
+		return err
+	}
+
+	srv, err := server.New(projects.NewService(db), analyzer, log, cfg.IsLoopback())
 	if err != nil {
 		return err
 	}
