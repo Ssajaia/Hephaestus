@@ -1,0 +1,42 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>{{.Title}} · Heph</title>
+<link rel="icon" href="/static/favicon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="/static/app.css">
+<script src="/static/app.js" defer></script>
+</head>
+<body>
+<div class="shell">
+  <aside class="sidebar">
+    <a class="brand" href="/"><img src="/static/favicon.svg" alt="" width="20" height="20"><span>Heph</span></a>
+    <nav>
+      <a href="/" {{if eq .Active "dashboard"}}class="active" aria-current="page"{{end}}>Dashboard</a>
+      <a href="/projects" {{if eq .Active "projects"}}class="active" aria-current="page"{{end}}>Projects</a>
+    </nav>
+    <div class="sidebar-foot">Local instance</div>
+  </aside>
+  <main class="content">
+    {{template "content" .}}
+  </main>
+</div>
+</body>
+</html>
+
+{{define "project-table"}}
+<table class="table">
+  <thead><tr><th>Name</th><th>Path</th><th>Registered</th><th></th></tr></thead>
+  <tbody>
+  {{range .}}
+    <tr>
+      <td><a href="/projects/{{.ID}}">{{.Name}}</a></td>
+      <td class="mono">{{.Path}}</td>
+      <td class="nowrap muted">{{date .RegisteredAt}}</td>
+      <td class="right">{{if not .Exists}}<span class="badge warn">missing</span>{{end}}</td>
+    </tr>
+  {{end}}
+  </tbody>
+</table>
+{{end}}

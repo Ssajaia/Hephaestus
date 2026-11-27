@@ -1,0 +1,7 @@
+{{define "content"}}{{with .Data}}
+<div class="empty">
+  <p class="empty-title">{{.Status}}</p>
+  <p class="muted">{{.Message}}</p>
+  <a class="btn" href="/">Back to dashboard</a>
+</div>
+{{end}}{{end}}
