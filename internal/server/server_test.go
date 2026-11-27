@@ -12,6 +12,7 @@ import (
 	"testing"
 
 	"github.com/ssajaia/hephaestus/internal/database"
+	"github.com/ssajaia/hephaestus/internal/languages"
 	"github.com/ssajaia/hephaestus/internal/projects"
 )
 
@@ -22,7 +23,10 @@ func newTestServer(t *testing.T) *Server {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { db.Close() })
-	s, err := New(projects.NewService(db), slog.New(slog.NewTextHandler(io.Discard, nil)), true)
+	log := slog.New(slog.NewTextHandler(io.Discard, nil))
+	analyzer := languages.NewAnalyzer(db, log)
+	t.Cleanup(analyzer.Close) // runs before db.Close
+	s, err := New(projects.NewService(db), analyzer, log, true)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -176,5 +180,85 @@ func TestGuardRejectsForeignHostAndOrigin(t *testing.T) {
 	s.ServeHTTP(rec, req)
 	if rec.Code != http.StatusForbidden {
 		t.Errorf("cross-origin delete: %d", rec.Code)
+	}
+}
+
+func TestLanguageAnalysisFlow(t *testing.T) {
+	s := newTestServer(t)
+	dir, _ := filepath.EvalSymlinks(t.TempDir())
+	if err := os.WriteFile(filepath.Join(dir, "main.go"), []byte(strings.Repeat("x", 300)), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "style.css"), []byte(strings.Repeat("x", 100)), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	rec := do(t, s, "POST", "/api/projects", jsonPath(dir))
+	if rec.Code != http.StatusCreated {
+		t.Fatalf("create: %d", rec.Code)
+	}
+	var p projects.Project
+	json.Unmarshal(rec.Body.Bytes(), &p)
+	s.analyzer.Wait() // registration starts analysis automatically
+
+	base := "/api/projects/" + jsonNum(p.ID)
+	rec = do(t, s, "GET", base+"/languages", "")
+	var res struct {
+		Analyzed bool
+		Status   string
+		Stats    []struct {
+			Language string
+			Bytes    int64
+			Percent  float64
+		}
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &res); err != nil || rec.Code != http.StatusOK {
+		t.Fatalf("languages: %d %s", rec.Code, rec.Body)
+	}
+	if !res.Analyzed || res.Status != "done" || len(res.Stats) != 2 || res.Stats[0].Language != "Go" || res.Stats[0].Percent != 75 {
+		t.Fatalf("languages = %+v", res)
+	}
+
+	page := do(t, s, "GET", "/projects/"+jsonNum(p.ID), "").Body.String()
+	for _, want := range []string{"lang-bar", "#00ADD8", "75.0%", "300 B", "Last analyzed"} {
+		if !strings.Contains(page, want) {
+			t.Errorf("detail page missing %q", want)
+		}
+	}
+
+	if rec := do(t, s, "POST", base+"/languages/scan", ""); rec.Code != http.StatusAccepted {
+		t.Fatalf("rescan: %d", rec.Code)
+	}
+	s.analyzer.Wait()
+	if rec := do(t, s, "POST", "/api/projects/999/languages/scan", ""); rec.Code != http.StatusNotFound {
+		t.Errorf("rescan missing project: %d", rec.Code)
+	}
+	if rec := do(t, s, "GET", "/api/projects/999/languages", ""); rec.Code != http.StatusNotFound {
+		t.Errorf("languages missing project: %d", rec.Code)
+	}
+}
+
+func TestLanguageEmptyState(t *testing.T) {
+	s := newTestServer(t)
+	dir, _ := filepath.EvalSymlinks(t.TempDir())
+	rec := do(t, s, "POST", "/api/projects", jsonPath(dir))
+	var p projects.Project
+	json.Unmarshal(rec.Body.Bytes(), &p)
+	s.analyzer.Wait()
+	page := do(t, s, "GET", "/projects/"+jsonNum(p.ID), "").Body.String()
+	if !strings.Contains(page, "No supported source files found") || strings.Contains(page, "<svg class=\"lang-bar\"") {
+		t.Fatal("empty state not rendered")
+	}
+}
+
+func TestFormatHelpers(t *testing.T) {
+	bytesCases := map[int64]string{0: "0 B", 1023: "1023 B", 1024: "1.0 KB", 1536: "1.5 KB", 5 << 20: "5.0 MB", 3 << 30: "3.0 GB"}
+	for in, want := range bytesCases {
+		if got := formatBytes(in); got != want {
+			t.Errorf("formatBytes(%d) = %q, want %q", in, got, want)
+		}
+	}
+	if formatPercent(65.43) != "65.4%" || formatPercent(0.01) != "<0.1%" || formatPercent(0) != "0.0%" {
+		t.Error("formatPercent")
 	}
 }

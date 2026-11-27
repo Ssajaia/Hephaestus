@@ -69,6 +69,9 @@ func (s *Server) handleCreateProject(w http.ResponseWriter, r *http.Request) {
 	var ve *projects.ValidationError
 	switch {
 	case err == nil:
+		if _, aerr := s.analyzer.Start(p.ID, p.Path); aerr != nil {
+			s.log.Error("start language analysis", "project", p.ID, "err", aerr)
+		}
 		w.Header().Set("Location", "/api/projects/"+strconv.FormatInt(p.ID, 10))
 		writeJSON(w, http.StatusCreated, p)
 	case errors.As(err, &ve):
@@ -220,7 +223,17 @@ func (s *Server) handleProjectPage(w http.ResponseWriter, r *http.Request) {
 		s.renderError(w, http.StatusInternalServerError, "Could not load project.")
 		return
 	}
-	s.render(w, http.StatusOK, "project", pageData{Title: p.Name, Active: "projects", Data: view(p)})
+	a, found, err := s.analyzer.Result(r.Context(), id)
+	if err != nil {
+		s.log.Error("get language analysis", "err", err)
+		s.renderError(w, http.StatusInternalServerError, "Could not load language statistics.")
+		return
+	}
+	data := struct {
+		projectView
+		Languages languageView
+	}{view(p), buildLanguageView(a, found)}
+	s.render(w, http.StatusOK, "project", pageData{Title: p.Name, Active: "projects", Data: data})
 }
 
 func (s *Server) handleNotFound(w http.ResponseWriter, r *http.Request) {

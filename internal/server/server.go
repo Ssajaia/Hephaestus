@@ -14,6 +14,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/ssajaia/hephaestus/internal/languages"
 	"github.com/ssajaia/hephaestus/internal/projects"
 	"github.com/ssajaia/hephaestus/web"
 )
@@ -21,6 +22,7 @@ import (
 // Server serves the UI and REST API.
 type Server struct {
 	projects *projects.Service
+	analyzer *languages.Analyzer
 	pages    map[string]*template.Template
 	log      *slog.Logger
 	loopback bool
@@ -29,12 +31,12 @@ type Server struct {
 
 // New builds a Server. loopbackOnly enables Host-header checks that protect a
 // locally bound instance against DNS-rebinding attacks.
-func New(svc *projects.Service, log *slog.Logger, loopbackOnly bool) (*Server, error) {
+func New(svc *projects.Service, analyzer *languages.Analyzer, log *slog.Logger, loopbackOnly bool) (*Server, error) {
 	pages, err := parseTemplates()
 	if err != nil {
 		return nil, err
 	}
-	s := &Server{projects: svc, pages: pages, log: log, loopback: loopbackOnly}
+	s := &Server{projects: svc, analyzer: analyzer, pages: pages, log: log, loopback: loopbackOnly}
 	s.handler = s.routes()
 	return s, nil
 }
@@ -60,6 +62,8 @@ func (s *Server) routes() http.Handler {
 	mux.HandleFunc("POST /api/projects", s.handleCreateProject)
 	mux.HandleFunc("GET /api/projects/{id}", s.handleGetProject)
 	mux.HandleFunc("DELETE /api/projects/{id}", s.handleDeleteProject)
+	mux.HandleFunc("GET /api/projects/{id}/languages", s.handleGetLanguages)
+	mux.HandleFunc("POST /api/projects/{id}/languages/scan", s.handleScanLanguages)
 
 	mux.HandleFunc("/", s.handleNotFound)
 
@@ -68,7 +72,9 @@ func (s *Server) routes() http.Handler {
 
 func parseTemplates() (map[string]*template.Template, error) {
 	funcs := template.FuncMap{
-		"date": func(t time.Time) string { return t.Local().Format("2006-01-02 15:04") },
+		"date":    formatDate,
+		"bytes":   formatBytes,
+		"percent": formatPercent,
 	}
 	pages := map[string]*template.Template{}
 	for _, name := range []string{"dashboard", "projects", "project", "error"} {
@@ -80,6 +86,19 @@ func parseTemplates() (map[string]*template.Template, error) {
 		pages[name] = t
 	}
 	return pages, nil
+}
+
+// formatDate renders a time.Time or *time.Time in local time.
+func formatDate(v any) string {
+	switch t := v.(type) {
+	case time.Time:
+		return t.Local().Format("2006-01-02 15:04")
+	case *time.Time:
+		if t != nil {
+			return t.Local().Format("2006-01-02 15:04")
+		}
+	}
+	return "—"
 }
 
 // guard rejects requests with unexpected Host headers (DNS rebinding) and
