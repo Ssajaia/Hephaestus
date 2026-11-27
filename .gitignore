@@ -1,0 +1,12 @@
+/heph
+/heph.exe
+/dist/
+*.db
+*.db-shm
+*.db-wal
+*.test
+*.out
+coverage.*
+.DS_Store
+.idea/
+.vscode/
