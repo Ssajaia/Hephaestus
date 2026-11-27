@@ -66,7 +66,40 @@ function initRemoveButtons() {
   });
 }
 
+function initLanguages() {
+  const section = document.getElementById("languages");
+  if (!section) return;
+  const id = section.dataset.project;
+  const button = section.querySelector("[data-scan-languages]");
+
+  const poll = () => {
+    setTimeout(async () => {
+      try {
+        const data = await apiRequest("GET", `/api/projects/${id}/languages`);
+        if (data.status === "running") poll();
+        else location.reload();
+      } catch {
+        poll();
+      }
+    }, 1000);
+  };
+
+  if (section.dataset.running === "true") poll();
+
+  button.addEventListener("click", async () => {
+    button.disabled = true;
+    try {
+      await apiRequest("POST", `/api/projects/${id}/languages/scan`);
+      location.reload();
+    } catch (err) {
+      showError(document.querySelector(".form-error"), err.message);
+      button.disabled = false;
+    }
+  });
+}
+
 document.addEventListener("DOMContentLoaded", () => {
   initAddForm();
   initRemoveButtons();
+  initLanguages();
 });

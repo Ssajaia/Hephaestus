@@ -18,6 +18,46 @@
     <dt>Status</dt><dd>{{if .Exists}}<span class="badge ok">directory found</span>{{else}}<span class="badge warn">missing</span>{{end}}</dd>
   </dl>
 </section>
+<section class="panel" id="languages" data-project="{{.ID}}" data-running="{{.Languages.Running}}">
+  <div class="panel-head">
+    <h2>Languages</h2>
+    <div class="panel-actions">
+      {{with .Languages}}
+      {{if .Running}}<span class="muted status-running">Analyzing…</span>
+      {{else if .Result.AnalyzedAt}}<span class="muted">Last analyzed {{date .Result.AnalyzedAt}}</span>{{end}}
+      {{end}}
+      <button class="btn small" type="button" data-scan-languages {{if .Languages.Running}}disabled{{end}}>Rescan</button>
+    </div>
+  </div>
+  {{with .Languages}}
+  {{if .Failed}}<div class="notice warn inset">Analysis failed: {{.Error}}</div>{{end}}
+  {{if .Segments}}
+  <div class="lang-body{{if .Running}} stale{{end}}">
+    <svg class="lang-bar" viewBox="0 0 100 10" preserveAspectRatio="none" role="img" aria-label="Language distribution">
+      {{range .Segments}}<rect x="{{.X}}" y="0" width="{{.Percent}}" height="10" fill="{{.Color}}"><title>{{.Language}} {{percent .Percent}}</title></rect>{{end}}
+    </svg>
+    <ul class="lang-legend">
+      {{range .Segments}}
+      <li>
+        <svg class="lang-dot" viewBox="0 0 10 10" aria-hidden="true"><circle cx="5" cy="5" r="5" fill="{{.Color}}"/></svg>
+        <span class="lang-name">{{.Language}}</span>
+        <span class="lang-pct">{{percent .Percent}}</span>
+        <span class="lang-size muted">{{bytes .Bytes}}</span>
+      </li>
+      {{end}}
+    </ul>
+    <p class="hint">Based on {{.Result.Files}} source file{{if ne .Result.Files 1}}s{{end}}{{if .Result.Skipped}}; {{.Result.Skipped}} skipped (binary, unreadable or symbolic link){{end}}.</p>
+  </div>
+  {{else if .Running}}
+  <div class="empty"><p class="muted">Analyzing source files…</p></div>
+  {{else if not .Analyzed}}
+  <div class="empty"><p class="empty-title">Not analyzed yet</p><p class="muted">Run a scan to see the language breakdown.</p></div>
+  {{else if not .Failed}}
+  <div class="empty"><p class="empty-title">No supported source files found</p><p class="muted">Heph found no files in a recognized language in this directory.</p></div>
+  {{end}}
+  {{end}}
+</section>
+
 <p class="hint">Removing the registration deletes it from Heph only. The directory and its files are not touched.</p>
 <p class="form-error" role="alert" hidden></p>
 {{end}}{{end}}
