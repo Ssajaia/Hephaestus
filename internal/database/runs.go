@@ -3,6 +3,7 @@ package database
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"time"
@@ -17,18 +18,19 @@ const keepRunsPerKind = 20
 
 // CommandRun is a stored, completed command execution.
 type CommandRun struct {
-	ID         int64     `json:"id"`
-	ProjectID  int64     `json:"projectId"`
-	Kind       string    `json:"kind"`
-	Command    string    `json:"command"`
-	Status     string    `json:"status"`
-	ExitCode   int       `json:"exitCode"`
-	DurationMS int64     `json:"durationMs"`
-	Stdout     string    `json:"stdout"`
-	Stderr     string    `json:"stderr"`
-	Truncated  bool      `json:"truncated"`
-	Error      string    `json:"error,omitempty"`
-	StartedAt  time.Time `json:"startedAt"`
+	ID         int64        `json:"id"`
+	ProjectID  int64        `json:"projectId"`
+	Kind       string       `json:"kind"`
+	Command    string       `json:"command"`
+	Status     string       `json:"status"`
+	ExitCode   int          `json:"exitCode"`
+	DurationMS int64        `json:"durationMs"`
+	Stdout     string       `json:"stdout"`
+	Stderr     string       `json:"stderr"`
+	Truncated  bool         `json:"truncated"`
+	Error      string       `json:"error,omitempty"`
+	StartedAt  time.Time    `json:"startedAt"`
+	Summary    *TestSummary `json:"summary"` // nil if no test reports were found
 }
 
 // TestCommand returns the configured test command for a project ("" if unset).
@@ -65,11 +67,19 @@ func (db *DB) InsertRun(ctx context.Context, r CommandRun) (CommandRun, error) {
 		return CommandRun{}, fmt.Errorf("insert run: %w", err)
 	}
 	defer tx.Rollback()
+	summary := ""
+	if r.Summary != nil {
+		b, err := json.Marshal(r.Summary)
+		if err != nil {
+			return CommandRun{}, fmt.Errorf("encode summary: %w", err)
+		}
+		summary = string(b)
+	}
 	res, err := tx.ExecContext(ctx, `
-		INSERT INTO command_runs (project_id, kind, command, status, exit_code, duration_ms, stdout, stderr, truncated, error, started_at)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		INSERT INTO command_runs (project_id, kind, command, status, exit_code, duration_ms, stdout, stderr, truncated, error, started_at, summary)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 		r.ProjectID, r.Kind, r.Command, r.Status, r.ExitCode, r.DurationMS, r.Stdout, r.Stderr, r.Truncated, r.Error,
-		r.StartedAt.UTC().Format(timeLayout))
+		r.StartedAt.UTC().Format(timeLayout), summary)
 	if err != nil {
 		return CommandRun{}, fmt.Errorf("insert run: %w", err)
 	}
@@ -92,12 +102,12 @@ func (db *DB) InsertRun(ctx context.Context, r CommandRun) (CommandRun, error) {
 // LatestRun returns the most recent run of a kind for a project, or ErrNotFound.
 func (db *DB) LatestRun(ctx context.Context, projectID int64, kind string) (CommandRun, error) {
 	var r CommandRun
-	var started string
+	var started, summary string
 	err := db.sql.QueryRowContext(ctx, `
-		SELECT id, project_id, kind, command, status, exit_code, duration_ms, stdout, stderr, truncated, error, started_at
+		SELECT id, project_id, kind, command, status, exit_code, duration_ms, stdout, stderr, truncated, error, started_at, summary
 		FROM command_runs WHERE project_id = ? AND kind = ? ORDER BY id DESC LIMIT 1`, projectID, kind).
 		Scan(&r.ID, &r.ProjectID, &r.Kind, &r.Command, &r.Status, &r.ExitCode, &r.DurationMS,
-			&r.Stdout, &r.Stderr, &r.Truncated, &r.Error, &started)
+			&r.Stdout, &r.Stderr, &r.Truncated, &r.Error, &started, &summary)
 	if errors.Is(err, sql.ErrNoRows) {
 		return CommandRun{}, ErrNotFound
 	}
@@ -107,5 +117,44 @@ func (db *DB) LatestRun(ctx context.Context, projectID int64, kind string) (Comm
 	if r.StartedAt, err = time.Parse(timeLayout, started); err != nil {
 		return CommandRun{}, fmt.Errorf("parse started_at: %w", err)
 	}
+	if summary != "" {
+		r.Summary = &TestSummary{}
+		if err := json.Unmarshal([]byte(summary), r.Summary); err != nil {
+			return CommandRun{}, fmt.Errorf("decode summary: %w", err)
+		}
+	}
 	return r, nil
+}
+
+// TestSummary is a structured result parsed from test reports.
+type TestSummary struct {
+	Total    int           `json:"total"`
+	Passed   int           `json:"passed"`
+	Failed   int           `json:"failed"` // failures and errors
+	Skipped  int           `json:"skipped"`
+	Failures []TestFailure `json:"failures"` // capped list
+	Cases    []TestCase    `json:"cases"`    // every test in report order, capped
+}
+
+// Test case statuses.
+const (
+	CasePassed  = "passed"
+	CaseFailed  = "failed"
+	CaseSkipped = "skipped"
+)
+
+// TestCase is one test from a report.
+type TestCase struct {
+	Class   string  `json:"class"`
+	Name    string  `json:"name"`
+	Status  string  `json:"status"`
+	Seconds float64 `json:"seconds"`
+	Message string  `json:"message,omitempty"`
+}
+
+// TestFailure identifies one failing test.
+type TestFailure struct {
+	Class   string `json:"class"`
+	Name    string `json:"name"`
+	Message string `json:"message"`
 }

@@ -74,6 +74,7 @@ var migrations = []string{
 		started_at  TEXT    NOT NULL
 	);`,
 	`CREATE INDEX command_runs_project_kind ON command_runs (project_id, kind, id);`,
+	`ALTER TABLE command_runs ADD COLUMN summary TEXT NOT NULL DEFAULT '';`,
 }
 
 // Open opens (creating if necessary) the database at path and applies migrations.
