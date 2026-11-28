@@ -16,12 +16,6 @@ cd hephaestus
 go mod tidy   # first time only: downloads dependencies and writes go.sum
 ```
 
-Or install the binary directly:
-
-```sh
-go install github.com/ssajaia/hephaestus/cmd/heph@latest
-```
-
 ## Build
 
 ```sh
@@ -40,11 +34,11 @@ Open http://127.0.0.1:8080. Stop with Ctrl+C (graceful shutdown).
 
 ### Configuration
 
-| Flag    | Env var     | Default                              |
-|---------|-------------|--------------------------------------|
-| `-host` | `HEPH_HOST` | `127.0.0.1`                          |
-| `-port` | `HEPH_PORT` | `8080`                               |
-| `-db`   | `HEPH_DB`   | `<user config dir>/heph/heph.db`     |
+| Flag    | Env var     | Default                          |
+| ------- | ----------- | -------------------------------- |
+| `-host` | `HEPH_HOST` | `127.0.0.1`                      |
+| `-port` | `HEPH_PORT` | `8080`                           |
+| `-db`   | `HEPH_DB`   | `<user config dir>/heph/heph.db` |
 
 Flags override environment variables. The user config dir is `~/.config` on Linux, `~/Library/Application Support` on macOS, `%AppData%` on Windows. The database and its directory are created automatically.
 
@@ -56,13 +50,13 @@ Flags override environment variables. The user config dir is `~/.config` on Linu
 
 ## REST API
 
-| Method | Path                  | Description                                  |
-|--------|-----------------------|----------------------------------------------|
-| GET    | `/api/health`         | Liveness check                               |
-| GET    | `/api/projects`       | List projects                                |
-| POST   | `/api/projects`       | Register `{"path": "/abs/dir"}` → 201 / 400 / 409 |
-| GET    | `/api/projects/{id}`  | Get one project → 200 / 404                  |
-| DELETE | `/api/projects/{id}`  | Remove registration → 204 / 404              |
+| Method | Path                 | Description                                       |
+| ------ | -------------------- | ------------------------------------------------- |
+| GET    | `/api/health`        | Liveness check                                    |
+| GET    | `/api/projects`      | List projects                                     |
+| POST   | `/api/projects`      | Register `{"path": "/abs/dir"}` → 201 / 400 / 409 |
+| GET    | `/api/projects/{id}` | Get one project → 200 / 404                       |
+| DELETE | `/api/projects/{id}` | Remove registration → 204 / 404                   |
 
 Errors are returned as `{"error": "message"}`.
 
