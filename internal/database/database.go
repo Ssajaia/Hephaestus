@@ -58,6 +58,22 @@ var migrations = []string{
 		percentage REAL    NOT NULL,
 		PRIMARY KEY (project_id, language)
 	);`,
+	`ALTER TABLE projects ADD COLUMN test_command TEXT NOT NULL DEFAULT '';`,
+	`CREATE TABLE command_runs (
+		id          INTEGER PRIMARY KEY AUTOINCREMENT,
+		project_id  INTEGER NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+		kind        TEXT    NOT NULL,
+		command     TEXT    NOT NULL,
+		status      TEXT    NOT NULL,
+		exit_code   INTEGER NOT NULL,
+		duration_ms INTEGER NOT NULL,
+		stdout      TEXT    NOT NULL,
+		stderr      TEXT    NOT NULL,
+		truncated   INTEGER NOT NULL DEFAULT 0,
+		error       TEXT    NOT NULL DEFAULT '',
+		started_at  TEXT    NOT NULL
+	);`,
+	`CREATE INDEX command_runs_project_kind ON command_runs (project_id, kind, id);`,
 }
 
 // Open opens (creating if necessary) the database at path and applies migrations.
