@@ -58,6 +58,54 @@
   {{end}}
 </section>
 
+{{with .Tests}}
+<section class="panel" id="tests" data-project="{{$.Data.ID}}" data-running="{{.Running}}" data-last-run="{{if .HasRun}}{{.Run.ID}}{{end}}">
+  <div class="panel-head"><h2>Tests</h2></div>
+  <form class="form" id="test-form" novalidate>
+    <label for="test-command">Test command</label>
+    <div class="row">
+      <input id="test-command" name="command" type="text" class="mono" value="{{.Command}}" placeholder="go test ./..." autocomplete="off" spellcheck="false">
+      <button class="btn" type="button" data-save-command>Save</button>
+      <button class="btn primary" type="submit" data-run-tests {{if .Running}}disabled{{end}}>Run tests</button>
+    </div>
+    <p class="hint">Runs in the project directory without a shell: pipes, redirects and environment variables are not interpreted. Use quotes for arguments with spaces.</p>
+    <p class="form-error" role="alert" hidden></p>
+  </form>
+
+  <div class="console-wrap">
+    <div class="console running" data-console-running {{if not .Running}}hidden{{end}}>
+      <div class="console-head"><span class="console-status">RUNNING</span><span class="console-meta" data-elapsed></span></div>
+      <pre class="console-body"><span class="console-prompt">$</span> <span data-running-command>{{.Command}}</span>
+<span class="console-dim">Waiting for the command to finish…</span></pre>
+    </div>
+
+    {{if .HasRun}}{{with .Run}}
+    <div class="console {{.Status}}" data-console-result>
+      <div class="console-head">
+        <span class="console-status">{{if eq .Status "passed"}}PASSED{{else if eq .Status "failed"}}FAILED{{else if eq .Status "timed_out"}}TIMED OUT{{else}}ERROR{{end}}</span>
+        <span class="console-meta">exit {{if lt .ExitCode 0}}—{{else}}{{.ExitCode}}{{end}}</span>
+        <span class="console-meta">{{duration .DurationMS}}</span>
+        <span class="console-meta console-time">{{date .StartedAt}}</span>
+      </div>
+      <pre class="console-body"><span class="console-prompt">$</span> {{.Command}}
+{{if .Stdout}}{{.Stdout}}{{end}}{{if and (not .Stdout) (not .Stderr) (not .Error)}}<span class="console-dim">(no output)</span>{{end}}</pre>
+      {{if .Stderr}}
+      <div class="console-section-label">stderr</div>
+      <pre class="console-body console-stderr">{{.Stderr}}</pre>
+      {{end}}
+      {{if .Error}}<div class="console-note error">heph: {{.Error}}</div>{{end}}
+      {{if .Truncated}}<div class="console-note">Output was truncated to the first 1 MB per stream.</div>{{end}}
+    </div>
+    {{end}}{{else}}
+    <div class="empty" data-console-empty {{if .Running}}hidden{{end}}>
+      <p class="empty-title">No test runs yet</p>
+      <p class="muted">{{if .Command}}Click “Run tests” to execute <code>{{.Command}}</code>.{{else}}Enter the command that runs this project’s tests, e.g. <code>go test ./...</code>, <code>npm test</code> or <code>pytest</code>.{{end}}</p>
+    </div>
+    {{end}}
+  </div>
+</section>
+{{end}}
+
 <p class="hint">Removing the registration deletes it from Heph only. The directory and its files are not touched.</p>
 <p class="form-error" role="alert" hidden></p>
 {{end}}{{end}}

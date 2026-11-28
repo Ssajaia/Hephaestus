@@ -98,8 +98,86 @@ function initLanguages() {
   });
 }
 
+function initTests() {
+  const section = document.getElementById("tests");
+  if (!section) return;
+  const id = section.dataset.project;
+  const form = section.querySelector("#test-form");
+  const input = form.querySelector("input[name=command]");
+  const runBtn = form.querySelector("[data-run-tests]");
+  const saveBtn = form.querySelector("[data-save-command]");
+  const errorEl = form.querySelector(".form-error");
+  const runningEl = section.querySelector("[data-console-running]");
+  const elapsedEl = section.querySelector("[data-elapsed]");
+  let timer = null;
+
+  const showRunning = (command) => {
+    section.querySelectorAll("[data-console-result], [data-console-empty]").forEach((el) => (el.hidden = true));
+    section.querySelector("[data-running-command]").textContent = command;
+    runningEl.hidden = false;
+    const start = Date.now();
+    const tick = () => (elapsedEl.textContent = `${Math.floor((Date.now() - start) / 1000)}s elapsed`);
+    tick();
+    timer = setInterval(tick, 1000);
+  };
+
+  const saveCommand = async () => {
+    const data = await apiRequest("PUT", `/api/projects/${id}/test-command`, { command: input.value });
+    input.value = data.command;
+    return data.command;
+  };
+
+  saveBtn.addEventListener("click", async () => {
+    showError(errorEl, "");
+    saveBtn.disabled = true;
+    try {
+      await saveCommand();
+      saveBtn.textContent = "Saved";
+      setTimeout(() => (saveBtn.textContent = "Save"), 1500);
+    } catch (err) {
+      showError(errorEl, err.message);
+    } finally {
+      saveBtn.disabled = false;
+    }
+  });
+
+  form.addEventListener("submit", async (e) => {
+    e.preventDefault();
+    showError(errorEl, "");
+    if (!input.value.trim()) { showError(errorEl, "Enter a test command first."); input.focus(); return; }
+    runBtn.disabled = saveBtn.disabled = input.disabled = true;
+    try {
+      const command = await saveCommand();
+      showRunning(command);
+      await apiRequest("POST", `/api/projects/${id}/test-runs`);
+      location.reload();
+    } catch (err) {
+      clearInterval(timer);
+      runningEl.hidden = true;
+      section.querySelectorAll("[data-console-result], [data-console-empty]").forEach((el) => (el.hidden = false));
+      showError(errorEl, err.message);
+      runBtn.disabled = saveBtn.disabled = input.disabled = false;
+    }
+  });
+
+  // A run started elsewhere (another tab): wait for a newer result.
+  if (section.dataset.running === "true") {
+    showRunning(input.value);
+    const last = section.dataset.lastRun;
+    const poll = async () => {
+      try {
+        const run = await apiRequest("GET", `/api/projects/${id}/test-runs/latest`);
+        if (String(run.id) !== last) return location.reload();
+      } catch { /* no run stored yet */ }
+      setTimeout(poll, 2000);
+    };
+    setTimeout(poll, 2000);
+  }
+}
+
 document.addEventListener("DOMContentLoaded", () => {
   initAddForm();
   initRemoveButtons();
   initLanguages();
+  initTests();
 });

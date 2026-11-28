@@ -119,3 +119,24 @@ input[type=text]:focus { border-color: var(--accent); outline: none; }
 .status-running::after { content: ""; display: inline-block; width: 8px; height: 8px; margin-left: 6px; border-radius: 50%; border: 1.5px solid var(--muted); border-top-color: transparent; animation: spin .8s linear infinite; vertical-align: -1px; }
 @keyframes spin { to { transform: rotate(360deg); } }
 @media (prefers-reduced-motion: reduce) { .status-running::after { animation: none; } }
+
+/* Test results console */
+.console-wrap { padding: 0 16px 16px; }
+.console { --c-accent: var(--muted); background: #0a0c10; border: 1px solid var(--border); border-left: 3px solid var(--c-accent); border-radius: var(--radius); overflow: hidden; font-family: var(--mono); font-size: 12.5px; }
+.console + .console { margin-top: 12px; }
+.console.passed { --c-accent: var(--ok); }
+.console.failed, .console.error { --c-accent: var(--danger); }
+.console.timed_out { --c-accent: var(--warn); }
+.console.running { --c-accent: var(--accent); }
+.console-head { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 16px; padding: 8px 14px; background: #11141a; border-bottom: 1px solid var(--border); }
+.console-status { font-weight: 700; letter-spacing: .06em; color: var(--c-accent); }
+.console-meta { color: var(--muted); }
+.console-time { margin-left: auto; }
+.console-body { margin: 0; padding: 12px 14px; max-height: 480px; overflow: auto; white-space: pre-wrap; word-break: break-word; line-height: 1.55; color: #c9d1d9; tab-size: 4; }
+.console-prompt { color: var(--accent); user-select: none; }
+.console-dim { color: var(--muted); }
+.console-section-label { padding: 4px 14px; font-size: 11px; text-transform: uppercase; letter-spacing: .08em; color: var(--danger); background: #160e0e; border-top: 1px solid var(--border); }
+.console-stderr { background: #120b0b; color: #f0a8a8; }
+.console-note { padding: 8px 14px; border-top: 1px solid var(--border); color: var(--warn); font-size: 12px; }
+.console-note.error { color: var(--danger); }
+.empty code { font-family: var(--mono); font-size: 12.5px; background: var(--surface-2); padding: 1px 5px; border-radius: 4px; }
