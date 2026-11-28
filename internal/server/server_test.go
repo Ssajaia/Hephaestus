@@ -271,6 +271,11 @@ func TestHelperProcess(t *testing.T) {
 	switch os.Getenv("HEPH_HELPER") {
 	case "":
 		return
+	case "report":
+		os.MkdirAll(filepath.Join("target", "surefire-reports"), 0o755)
+		os.WriteFile(filepath.Join("target", "surefire-reports", "TEST-A.xml"),
+			[]byte(`<testsuite><testcase classname="com.a.ATest" name="works"/><testcase classname="com.a.ATest" name="breaks"><failure message="expected 1"/></testcase></testsuite>`), 0o644)
+		os.Exit(1)
 	case "fail":
 		fmt.Println("--- FAIL: TestX")
 		fmt.Fprintln(os.Stderr, "boom <b>not html</b>")
@@ -370,6 +375,35 @@ func TestFormatDuration(t *testing.T) {
 	for in, want := range cases {
 		if got := formatDuration(in); got != want {
 			t.Errorf("formatDuration(%d) = %q, want %q", in, got, want)
+		}
+	}
+}
+
+func TestDetectedCommandAndSummaryOnPage(t *testing.T) {
+	s := newTestServer(t)
+	dir, _ := filepath.EvalSymlinks(t.TempDir())
+	os.WriteFile(filepath.Join(dir, "pom.xml"), []byte("<project/>"), 0o644)
+	rec := do(t, s, "POST", "/api/projects", jsonPath(dir))
+	var p projects.Project
+	json.Unmarshal(rec.Body.Bytes(), &p)
+	s.analyzer.Wait()
+
+	page := do(t, s, "GET", "/projects/"+jsonNum(p.ID), "").Body.String()
+	if !strings.Contains(page, `data-use-command="mvn -B test"`) || !strings.Contains(page, ">Maven<") {
+		t.Fatal("detected Maven command not shown")
+	}
+
+	// Simulate a stored run with a summary.
+	t.Setenv("HEPH_HELPER", "pass")
+	body, _ := json.Marshal(map[string]string{"command": runner.JoinArgs([]string{os.Args[0], "-test.run=^TestHelperProcess$"})})
+	do(t, s, "PUT", "/api/projects/"+jsonNum(p.ID)+"/test-command", string(body))
+	t.Setenv("HEPH_HELPER", "report") // fake test command writes a Surefire report
+	do(t, s, "POST", "/api/projects/"+jsonNum(p.ID)+"/test-runs", "")
+
+	page = do(t, s, "GET", "/projects/"+jsonNum(p.ID), "").Body.String()
+	for _, want := range []string{"2 tests", "1 passed", "1 failed", "com.a.ATest.breaks", "expected 1"} {
+		if !strings.Contains(page, want) {
+			t.Errorf("page missing %q", want)
 		}
 	}
 }

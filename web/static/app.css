@@ -140,3 +140,20 @@ input[type=text]:focus { border-color: var(--accent); outline: none; }
 .console-note { padding: 8px 14px; border-top: 1px solid var(--border); color: var(--warn); font-size: 12px; }
 .console-note.error { color: var(--danger); }
 .empty code { font-family: var(--mono); font-size: 12.5px; background: var(--surface-2); padding: 1px 5px; border-radius: 4px; }
+.detected { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 8px; margin-top: 10px; font-size: 12px; }
+.detected code { font-family: var(--mono); background: var(--surface-2); padding: 1px 5px; border-radius: 4px; }
+.chip { height: 22px; padding: 0 9px; border-radius: 11px; border: 1px solid var(--border); background: var(--surface-2); color: var(--text); font: inherit; cursor: pointer; }
+.chip:hover { border-color: var(--accent); }
+.console-summary { display: flex; flex-wrap: wrap; gap: 4px 16px; padding: 8px 14px; border-bottom: 1px solid var(--border); color: var(--text); }
+.console-summary .ok, .console-failures .ok { color: var(--ok); }
+.console-summary .bad, .console-failures .bad { color: var(--danger); }
+.console-failures { list-style: none; margin: 0; padding: 8px 14px; border-bottom: 1px solid var(--border); background: #120b0b; max-height: 220px; overflow: auto; }
+.console-failures li { display: flex; flex-wrap: wrap; gap: 2px 8px; padding: 2px 0; }
+.fail-name { color: #f0c0c0; }
+.fail-msg { color: var(--muted); flex-basis: 100%; padding-left: 18px; white-space: pre-wrap; word-break: break-word; }
+.console-cases { list-style: none; margin: 0; padding: 8px 14px; border-bottom: 1px solid var(--border); max-height: 320px; overflow: auto; }
+.console-cases li { display: flex; flex-wrap: wrap; gap: 2px 6px; padding: 1px 0; }
+.case-mark { width: 1ch; }
+.case-passed .case-mark { color: var(--ok); }
+.case-failed .case-mark, .case-failed .case-name { color: var(--danger); }
+.case-skipped .case-mark, .case-skipped .case-name { color: var(--muted); }

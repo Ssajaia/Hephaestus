@@ -16,13 +16,14 @@ import (
 
 // testsView is the presentation model for the test results console.
 type testsView struct {
-	Command string
-	Running bool
-	HasRun  bool
-	Run     database.CommandRun
+	Command  string
+	Detected []runner.Suggestion
+	Running  bool
+	HasRun   bool
+	Run      database.CommandRun
 }
 
-func (s *Server) loadTestsView(ctx context.Context, projectID int64) (testsView, error) {
+func (s *Server) loadTestsView(ctx context.Context, projectID int64, dir string) (testsView, error) {
 	cmd, err := s.runner.TestCommand(ctx, projectID)
 	if err != nil {
 		return testsView{}, err
@@ -31,7 +32,7 @@ func (s *Server) loadTestsView(ctx context.Context, projectID int64) (testsView,
 	if err != nil {
 		return testsView{}, err
 	}
-	return testsView{Command: cmd, Running: s.runner.Running(projectID), HasRun: found, Run: run}, nil
+	return testsView{Command: cmd, Detected: runner.Detect(dir), Running: s.runner.Running(projectID), HasRun: found, Run: run}, nil
 }
 
 type testCommandRequest struct {
@@ -99,7 +100,7 @@ func (s *Server) handleRunTests(w http.ResponseWriter, r *http.Request) {
 	case err == nil:
 		writeJSON(w, http.StatusOK, run)
 	case errors.Is(err, runner.ErrNoCommand):
-		writeError(w, http.StatusBadRequest, "No test command configured. Set one first.")
+		writeError(w, http.StatusBadRequest, "No test command configured and no known build tool detected. Enter a command first.")
 	case errors.Is(err, runner.ErrBusy):
 		writeError(w, http.StatusConflict, "A test run is already in progress for this project.")
 	case errors.Is(err, database.ErrNotFound):

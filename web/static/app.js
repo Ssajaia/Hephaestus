@@ -127,6 +127,13 @@ function initTests() {
     return data.command;
   };
 
+  section.querySelectorAll("[data-use-command]").forEach((chip) => {
+    chip.addEventListener("click", () => {
+      input.value = chip.dataset.useCommand;
+      input.focus();
+    });
+  });
+
   saveBtn.addEventListener("click", async () => {
     showError(errorEl, "");
     saveBtn.disabled = true;
@@ -144,10 +151,12 @@ function initTests() {
   form.addEventListener("submit", async (e) => {
     e.preventDefault();
     showError(errorEl, "");
-    if (!input.value.trim()) { showError(errorEl, "Enter a test command first."); input.focus(); return; }
+    const detected = input.dataset.detected;
+    if (!input.value.trim() && !detected) { showError(errorEl, "Enter a test command first."); input.focus(); return; }
     runBtn.disabled = saveBtn.disabled = input.disabled = true;
     try {
-      const command = await saveCommand();
+      // An empty field keeps using the detected command.
+      const command = (await saveCommand()) || detected;
       showRunning(command);
       await apiRequest("POST", `/api/projects/${id}/test-runs`);
       location.reload();

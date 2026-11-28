@@ -81,6 +81,7 @@ func parseTemplates() (map[string]*template.Template, error) {
 		"bytes":    formatBytes,
 		"percent":  formatPercent,
 		"duration": formatDuration,
+		"sub":      func(a, b int) int { return a - b },
 	}
 	pages := map[string]*template.Template{}
 	for _, name := range []string{"dashboard", "projects", "project", "error"} {

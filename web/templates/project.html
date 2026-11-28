@@ -64,10 +64,17 @@
   <form class="form" id="test-form" novalidate>
     <label for="test-command">Test command</label>
     <div class="row">
-      <input id="test-command" name="command" type="text" class="mono" value="{{.Command}}" placeholder="go test ./..." autocomplete="off" spellcheck="false">
+      <input id="test-command" name="command" type="text" class="mono" value="{{.Command}}" placeholder="{{if .Detected}}{{(index .Detected 0).Command}}{{else}}go test ./...{{end}}" autocomplete="off" spellcheck="false" data-detected="{{if .Detected}}{{(index .Detected 0).Command}}{{end}}">
       <button class="btn" type="button" data-save-command>Save</button>
       <button class="btn primary" type="submit" data-run-tests {{if .Running}}disabled{{end}}>Run tests</button>
     </div>
+    {{if .Detected}}
+    <div class="detected">
+      <span class="muted">Detected:</span>
+      {{range .Detected}}<button type="button" class="chip" data-use-command="{{.Command}}" title="{{.Command}}">{{.Tool}}</button>{{end}}
+      {{if not .Command}}<span class="muted">Leave the field empty to use <code>{{(index .Detected 0).Command}}</code>.</span>{{end}}
+    </div>
+    {{end}}
     <p class="hint">Runs in the project directory without a shell: pipes, redirects and environment variables are not interpreted. Use quotes for arguments with spaces.</p>
     <p class="form-error" role="alert" hidden></p>
   </form>
@@ -87,6 +94,25 @@
         <span class="console-meta">{{duration .DurationMS}}</span>
         <span class="console-meta console-time">{{date .StartedAt}}</span>
       </div>
+      {{with .Summary}}
+      <div class="console-summary">
+        <span>{{.Total}} test{{if ne .Total 1}}s{{end}}</span>
+        <span class="ok">{{.Passed}} passed</span>
+        {{if .Failed}}<span class="bad">{{.Failed}} failed</span>{{end}}
+        {{if .Skipped}}<span class="muted">{{.Skipped}} skipped</span>{{end}}
+      </div>
+      {{if .Cases}}
+      <ul class="console-cases">
+        {{range .Cases}}<li class="case-{{.Status}}"><span class="case-mark">{{if eq .Status "passed"}}✓{{else if eq .Status "failed"}}✗{{else}}○{{end}}</span> <span class="case-name">{{if .Class}}{{.Class}}.{{end}}{{.Name}}</span>{{if eq .Status "skipped"}} <span class="muted">skipped</span>{{else}} <span class="muted">({{printf "%.2f" .Seconds}}s)</span>{{end}}{{if .Message}}<span class="fail-msg">{{.Message}}</span>{{end}}</li>{{end}}
+        {{if gt .Total (len .Cases)}}<li class="muted">… and {{sub .Total (len .Cases)}} more</li>{{end}}
+      </ul>
+      {{else if .Failures}}
+      <ul class="console-failures">
+        {{range .Failures}}<li><span class="bad">✗</span> <span class="fail-name">{{if .Class}}{{.Class}}.{{end}}{{.Name}}</span>{{if .Message}}<span class="fail-msg">{{.Message}}</span>{{end}}</li>{{end}}
+        {{if gt .Failed (len .Failures)}}<li class="muted">… and {{sub .Failed (len .Failures)}} more</li>{{end}}
+      </ul>
+      {{end}}
+      {{end}}
       <pre class="console-body"><span class="console-prompt">$</span> {{.Command}}
 {{if .Stdout}}{{.Stdout}}{{end}}{{if and (not .Stdout) (not .Stderr) (not .Error)}}<span class="console-dim">(no output)</span>{{end}}</pre>
       {{if .Stderr}}
@@ -99,13 +125,12 @@
     {{end}}{{else}}
     <div class="empty" data-console-empty {{if .Running}}hidden{{end}}>
       <p class="empty-title">No test runs yet</p>
-      <p class="muted">{{if .Command}}Click “Run tests” to execute <code>{{.Command}}</code>.{{else}}Enter the command that runs this project’s tests, e.g. <code>go test ./...</code>, <code>npm test</code> or <code>pytest</code>.{{end}}</p>
+      <p class="muted">{{if .Command}}Click “Run tests” to execute <code>{{.Command}}</code>.{{else if .Detected}}Click “Run tests” to execute <code>{{(index .Detected 0).Command}}</code>.{{else}}Enter the command that runs this project’s tests, e.g. <code>go test ./...</code>, <code>npm test</code> or <code>pytest</code>.{{end}}</p>
     </div>
     {{end}}
   </div>
 </section>
 {{end}}
 
-<p class="hint">Removing the registration deletes it from Heph only. The directory and its files are not touched.</p>
 <p class="form-error" role="alert" hidden></p>
 {{end}}{{end}}

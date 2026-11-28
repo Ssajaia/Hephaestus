@@ -229,7 +229,7 @@ func (s *Server) handleProjectPage(w http.ResponseWriter, r *http.Request) {
 		s.renderError(w, http.StatusInternalServerError, "Could not load language statistics.")
 		return
 	}
-	tests, err := s.loadTestsView(r.Context(), id)
+	tests, err := s.loadTestsView(r.Context(), id, p.Path)
 	if err != nil {
 		s.log.Error("load test results", "err", err)
 		s.renderError(w, http.StatusInternalServerError, "Could not load test results.")
