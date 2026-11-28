@@ -37,6 +37,11 @@ func TestHelperProcess(t *testing.T) {
 	case "flood":
 		os.Stdout.Write([]byte(strings.Repeat("x", 5000)))
 		os.Exit(0)
+	case "junit": // behaves like Maven: writes a report into the working dir
+		os.MkdirAll("target/surefire-reports", 0o755)
+		os.WriteFile("target/surefire-reports/TEST-x.xml", []byte(`<testsuite><testcase classname="X" name="ok"/><testcase classname="X" name="bad"><failure message="nope"/></testcase></testsuite>`), 0o644)
+		fmt.Println("[ERROR] Tests run: 2, Failures: 1")
+		os.Exit(1)
 	case "sleep":
 		time.Sleep(time.Minute)
 		os.Exit(0)

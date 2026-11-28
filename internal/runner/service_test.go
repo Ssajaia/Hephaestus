@@ -96,3 +96,45 @@ func TestServiceRejectsConcurrentRun(t *testing.T) {
 		t.Fatal("still marked running")
 	}
 }
+
+func TestServiceUsesDetectedCommandAndReadsReports(t *testing.T) {
+	s, _, p := newService(t)
+	ctx := context.Background()
+
+	// No command set and nothing detectable.
+	if _, err := s.RunTests(ctx, p.ID, p.Path); !errors.Is(err, ErrNoCommand) {
+		t.Fatalf("err = %v", err)
+	}
+
+	// Explicit command that writes a JUnit report.
+	if _, err := s.SetTestCommand(ctx, p.ID, JoinArgs(helper(t, "junit"))); err != nil {
+		t.Fatal(err)
+	}
+	run, err := s.RunTests(ctx, p.ID, p.Path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if run.Summary == nil || run.Summary.Total != 2 || run.Summary.Failed != 1 || run.Summary.Failures[0].Message != "nope" {
+		t.Fatalf("summary = %+v", run.Summary)
+	}
+	latest, _, _ := s.LatestTestRun(ctx, p.ID)
+	if latest.Summary == nil || latest.Summary.Passed != 1 {
+		t.Fatalf("summary not persisted: %+v", latest.Summary)
+	}
+
+	// Cleared command falls back to the detected build tool.
+	if _, err := s.SetTestCommand(ctx, p.ID, ""); err != nil {
+		t.Fatal(err)
+	}
+	touch(t, p.Path, "go.mod", "module x\n\ngo 1.24\n")
+	run, err = s.RunTests(ctx, p.ID, p.Path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if run.Command != "go test -v ./..." {
+		t.Fatalf("command = %q, want detected go test", run.Command)
+	}
+	if run.Summary != nil {
+		t.Fatalf("stale report reused: %+v", run.Summary)
+	}
+}

@@ -66,13 +66,19 @@ type InputError struct{ Msg string }
 
 func (e *InputError) Error() string { return e.Msg }
 
-// RunTests runs the project's test command in dir, waits for it, and stores
+// RunTests runs the project's test command in dir (or, if none is set, the
+// first detected one), waits for it, and stores
 // the result. ctx should outlive the HTTP request so results are saved even
 // if the client disconnects.
 func (s *Service) RunTests(ctx context.Context, projectID int64, dir string) (database.CommandRun, error) {
 	command, err := s.db.TestCommand(ctx, projectID)
 	if err != nil {
 		return database.CommandRun{}, err
+	}
+	if command == "" {
+		if sug := Detect(dir); len(sug) > 0 {
+			command = sug[0].Command
+		}
 	}
 	args, err := SplitArgs(command)
 	if err != nil || len(args) == 0 {
@@ -92,6 +98,7 @@ func (s *Service) RunTests(ctx context.Context, projectID int64, dir string) (da
 		s.mu.Unlock()
 	}()
 
+	before := SnapshotReports(dir)
 	res, err := Run(ctx, Spec{Dir: dir, Args: args, Timeout: s.timeout})
 	if err != nil {
 		return database.CommandRun{}, err
@@ -101,6 +108,7 @@ func (s *Service) RunTests(ctx context.Context, projectID int64, dir string) (da
 		Command: res.Command, Status: res.Status, ExitCode: res.ExitCode,
 		DurationMS: res.Duration.Milliseconds(), Stdout: res.Stdout, Stderr: res.Stderr,
 		Truncated: res.Truncated, Error: res.Error, StartedAt: res.StartedAt,
+		Summary: ReadReports(dir, before),
 	})
 }
 
