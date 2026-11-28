@@ -2,6 +2,7 @@ package server
 
 import (
 	"encoding/json"
+	"fmt"
 	"io"
 	"log/slog"
 	"net/http"
@@ -10,10 +11,12 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/ssajaia/hephaestus/internal/database"
 	"github.com/ssajaia/hephaestus/internal/languages"
 	"github.com/ssajaia/hephaestus/internal/projects"
+	"github.com/ssajaia/hephaestus/internal/runner"
 )
 
 func newTestServer(t *testing.T) *Server {
@@ -26,7 +29,7 @@ func newTestServer(t *testing.T) *Server {
 	log := slog.New(slog.NewTextHandler(io.Discard, nil))
 	analyzer := languages.NewAnalyzer(db, log)
 	t.Cleanup(analyzer.Close) // runs before db.Close
-	s, err := New(projects.NewService(db), analyzer, log, true)
+	s, err := New(projects.NewService(db), analyzer, runner.NewService(db, 30*time.Second), log, true)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -260,5 +263,113 @@ func TestFormatHelpers(t *testing.T) {
 	}
 	if formatPercent(65.43) != "65.4%" || formatPercent(0.01) != "<0.1%" || formatPercent(0) != "0.0%" {
 		t.Error("formatPercent")
+	}
+}
+
+// TestHelperProcess lets server tests use the test binary as a fake test command.
+func TestHelperProcess(t *testing.T) {
+	switch os.Getenv("HEPH_HELPER") {
+	case "":
+		return
+	case "fail":
+		fmt.Println("--- FAIL: TestX")
+		fmt.Fprintln(os.Stderr, "boom <b>not html</b>")
+		os.Exit(1)
+	default:
+		fmt.Println("PASS")
+		os.Exit(0)
+	}
+}
+
+func TestTestRunFlow(t *testing.T) {
+	s := newTestServer(t)
+	dir, _ := filepath.EvalSymlinks(t.TempDir())
+	rec := do(t, s, "POST", "/api/projects", jsonPath(dir))
+	var p projects.Project
+	json.Unmarshal(rec.Body.Bytes(), &p)
+	s.analyzer.Wait()
+	base := "/api/projects/" + jsonNum(p.ID)
+
+	if rec := do(t, s, "POST", base+"/test-runs", ""); rec.Code != http.StatusBadRequest {
+		t.Fatalf("run without command: %d", rec.Code)
+	}
+	if rec := do(t, s, "GET", base+"/test-runs/latest", ""); rec.Code != http.StatusNotFound {
+		t.Fatalf("latest before run: %d", rec.Code)
+	}
+	if rec := do(t, s, "PUT", base+"/test-command", `{"command":"go test \"x"}`); rec.Code != http.StatusBadRequest {
+		t.Fatalf("invalid command: %d", rec.Code)
+	}
+
+	t.Setenv("HEPH_HELPER", "fail")
+	cmd := runner.JoinArgs([]string{os.Args[0], "-test.run=^TestHelperProcess$"})
+	body, _ := json.Marshal(map[string]string{"command": cmd})
+	if rec := do(t, s, "PUT", base+"/test-command", string(body)); rec.Code != http.StatusOK {
+		t.Fatalf("set command: %d %s", rec.Code, rec.Body)
+	}
+
+	rec = do(t, s, "POST", base+"/test-runs", "")
+	if rec.Code != http.StatusOK {
+		t.Fatalf("run: %d %s", rec.Code, rec.Body)
+	}
+	var run struct {
+		ID       int64
+		Status   string
+		ExitCode int
+		Stdout   string
+		Stderr   string
+	}
+	json.Unmarshal(rec.Body.Bytes(), &run)
+	if run.Status != "failed" || run.ExitCode != 1 || !strings.Contains(run.Stdout, "--- FAIL: TestX") || !strings.Contains(run.Stderr, "boom") {
+		t.Fatalf("run = %+v", run)
+	}
+
+	page := do(t, s, "GET", "/projects/"+jsonNum(p.ID), "").Body.String()
+	for _, want := range []string{"console failed", "FAILED", "exit 1", "--- FAIL: TestX", "console-stderr", "boom &lt;b&gt;not html&lt;/b&gt;"} {
+		if !strings.Contains(page, want) {
+			t.Errorf("page missing %q", want)
+		}
+	}
+	if strings.Contains(page, "<b>not html</b>") {
+		t.Error("command output not escaped")
+	}
+
+	t.Setenv("HEPH_HELPER", "pass")
+	rec = do(t, s, "POST", base+"/test-runs", "")
+	json.Unmarshal(rec.Body.Bytes(), &run)
+	if run.Status != "passed" || run.ExitCode != 0 {
+		t.Fatalf("second run = %+v", run)
+	}
+	page = do(t, s, "GET", "/projects/"+jsonNum(p.ID), "").Body.String()
+	if !strings.Contains(page, "console passed") || !strings.Contains(page, "PASSED") {
+		t.Error("page does not show latest passing run")
+	}
+
+	if rec := do(t, s, "POST", "/api/projects/999/test-runs", ""); rec.Code != http.StatusNotFound {
+		t.Errorf("missing project: %d", rec.Code)
+	}
+}
+
+func TestRunTestsMissingDirectory(t *testing.T) {
+	s := newTestServer(t)
+	dir := filepath.Join(t.TempDir(), "proj")
+	os.Mkdir(dir, 0o755)
+	rec := do(t, s, "POST", "/api/projects", jsonPath(dir))
+	var p projects.Project
+	json.Unmarshal(rec.Body.Bytes(), &p)
+	s.analyzer.Wait()
+	base := "/api/projects/" + jsonNum(p.ID)
+	do(t, s, "PUT", base+"/test-command", `{"command":"go test ./..."}`)
+	os.Remove(dir)
+	if rec := do(t, s, "POST", base+"/test-runs", ""); rec.Code != http.StatusConflict {
+		t.Fatalf("run with missing dir: %d %s", rec.Code, rec.Body)
+	}
+}
+
+func TestFormatDuration(t *testing.T) {
+	cases := map[int64]string{0: "0ms", 850: "850ms", 1000: "1.00s", 12345: "12.35s", 125000: "2m 05s"}
+	for in, want := range cases {
+		if got := formatDuration(in); got != want {
+			t.Errorf("formatDuration(%d) = %q, want %q", in, got, want)
+		}
 	}
 }

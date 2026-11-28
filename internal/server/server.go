@@ -16,6 +16,7 @@ import (
 
 	"github.com/ssajaia/hephaestus/internal/languages"
 	"github.com/ssajaia/hephaestus/internal/projects"
+	"github.com/ssajaia/hephaestus/internal/runner"
 	"github.com/ssajaia/hephaestus/web"
 )
 
@@ -23,6 +24,7 @@ import (
 type Server struct {
 	projects *projects.Service
 	analyzer *languages.Analyzer
+	runner   *runner.Service
 	pages    map[string]*template.Template
 	log      *slog.Logger
 	loopback bool
@@ -31,12 +33,12 @@ type Server struct {
 
 // New builds a Server. loopbackOnly enables Host-header checks that protect a
 // locally bound instance against DNS-rebinding attacks.
-func New(svc *projects.Service, analyzer *languages.Analyzer, log *slog.Logger, loopbackOnly bool) (*Server, error) {
+func New(svc *projects.Service, analyzer *languages.Analyzer, runs *runner.Service, log *slog.Logger, loopbackOnly bool) (*Server, error) {
 	pages, err := parseTemplates()
 	if err != nil {
 		return nil, err
 	}
-	s := &Server{projects: svc, analyzer: analyzer, pages: pages, log: log, loopback: loopbackOnly}
+	s := &Server{projects: svc, analyzer: analyzer, runner: runs, pages: pages, log: log, loopback: loopbackOnly}
 	s.handler = s.routes()
 	return s, nil
 }
@@ -64,6 +66,9 @@ func (s *Server) routes() http.Handler {
 	mux.HandleFunc("DELETE /api/projects/{id}", s.handleDeleteProject)
 	mux.HandleFunc("GET /api/projects/{id}/languages", s.handleGetLanguages)
 	mux.HandleFunc("POST /api/projects/{id}/languages/scan", s.handleScanLanguages)
+	mux.HandleFunc("PUT /api/projects/{id}/test-command", s.handleSetTestCommand)
+	mux.HandleFunc("POST /api/projects/{id}/test-runs", s.handleRunTests)
+	mux.HandleFunc("GET /api/projects/{id}/test-runs/latest", s.handleLatestTestRun)
 
 	mux.HandleFunc("/", s.handleNotFound)
 
@@ -72,9 +77,10 @@ func (s *Server) routes() http.Handler {
 
 func parseTemplates() (map[string]*template.Template, error) {
 	funcs := template.FuncMap{
-		"date":    formatDate,
-		"bytes":   formatBytes,
-		"percent": formatPercent,
+		"date":     formatDate,
+		"bytes":    formatBytes,
+		"percent":  formatPercent,
+		"duration": formatDuration,
 	}
 	pages := map[string]*template.Template{}
 	for _, name := range []string{"dashboard", "projects", "project", "error"} {

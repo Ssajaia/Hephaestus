@@ -229,10 +229,17 @@ func (s *Server) handleProjectPage(w http.ResponseWriter, r *http.Request) {
 		s.renderError(w, http.StatusInternalServerError, "Could not load language statistics.")
 		return
 	}
+	tests, err := s.loadTestsView(r.Context(), id)
+	if err != nil {
+		s.log.Error("load test results", "err", err)
+		s.renderError(w, http.StatusInternalServerError, "Could not load test results.")
+		return
+	}
 	data := struct {
 		projectView
 		Languages languageView
-	}{view(p), buildLanguageView(a, found)}
+		Tests     testsView
+	}{view(p), buildLanguageView(a, found), tests}
 	s.render(w, http.StatusOK, "project", pageData{Title: p.Name, Active: "projects", Data: data})
 }
 

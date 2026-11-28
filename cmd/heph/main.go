@@ -15,6 +15,7 @@ import (
 	"github.com/ssajaia/hephaestus/internal/database"
 	"github.com/ssajaia/hephaestus/internal/languages"
 	"github.com/ssajaia/hephaestus/internal/projects"
+	"github.com/ssajaia/hephaestus/internal/runner"
 	"github.com/ssajaia/hephaestus/internal/server"
 )
 
@@ -52,7 +53,7 @@ func run() error {
 		return err
 	}
 
-	srv, err := server.New(projects.NewService(db), analyzer, log, cfg.IsLoopback())
+	srv, err := server.New(projects.NewService(db), analyzer, runner.NewService(db, 0), log, cfg.IsLoopback())
 	if err != nil {
 		return err
 	}
