@@ -1,19 +1,65 @@
 # Heph
 
-Heph is a self-hosted, local software quality and testing platform. This release is the foundation: a local web server, a dashboard, and registration of existing project directories backed by SQLite.
+[![CI](https://github.com/Ssajaia/Hephaestus/actions/workflows/ci.yml/badge.svg)](https://github.com/Ssajaia/Hephaestus/actions/workflows/ci.yml)
+![Go](https://img.shields.io/badge/go-1.24+-00ADD8)
+[![Release](https://img.shields.io/github/v/release/Ssajaia/Hephaestus?include_prereleases&sort=semver)](https://github.com/Ssajaia/Hephaestus/releases)
+
+Heph is a self-hosted, local software quality and testing platform. Register existing project directories, see their language breakdown, and run their test suites from a web interface. Everything runs on your machine and is stored in SQLite.
+
+![Heph project page with language statistics and a test run](docs/screenshot.png)
+
+## Quick start
+
+```sh
+git clone https://github.com/Ssajaia/Hephaestus.git && cd Hephaestus
+go mod tidy && go build -o heph ./cmd/heph
+./heph
+```
+
+Open http://127.0.0.1:8080, add a project directory, and click **Run tests**.
+
+## Contents
+
+- [Features](#features)
+- [Requirements](#requirements)
+- [Install](#install) · [Build](#build) · [Run](#run)
+- [Usage](#usage)
+- [REST API](#rest-api)
+- [Test](#test)
+- [Project layout](#project-layout)
+- [Troubleshooting](#troubleshooting)
+- [Roadmap](#roadmap)
+- [Security notes](#security-notes)
+- [Contributing](#contributing)
+
+## Features
+
+- **Projects** — register local directories by absolute path; Heph never modifies them.
+- **Language statistics** — GitHub-style language bar and legend, computed from the bytes of recognized source files. Runs automatically on registration, with a manual rescan.
+- **Test runs** — run a project's tests with one click and see the result in a terminal-style console: status, exit code, duration, stdout and stderr.
+- **Build tool detection** — Heph suggests the test command from the project's build files (Maven, Gradle, Go, Cargo, npm, pytest and more), so most projects need no configuration.
+- **Test summaries** — for Maven and Gradle, every test is listed as passed, failed or skipped, read from the JUnit XML reports they write.
 
 ## Requirements
 
 - Go 1.24+
+
+To run a project's tests, its own toolchain must be installed and on `PATH` (for example a JDK and Maven for a Maven project). Heph does not install toolchains.
 
 No C compiler is needed. Heph uses [`modernc.org/sqlite`](https://pkg.go.dev/modernc.org/sqlite), a pure-Go SQLite implementation, so it builds with `CGO_ENABLED=0` on Linux, macOS and Windows. The resulting `heph` executable is self-contained: templates, CSS, JS and SQLite are all built in, with no runtime dependencies.
 
 ## Install
 
 ```sh
-git clone https://github.com/ssajaia/hephaestus.git
-cd hephaestus
+git clone https://github.com/Ssajaia/Hephaestus.git
+cd Hephaestus
 go mod tidy   # first time only: downloads dependencies and writes go.sum
+```
+
+Or install the binary directly:
+
+```sh
+go install github.com/ssajaia/hephaestus/cmd/heph@latest
 ```
 
 ## Build
@@ -34,11 +80,11 @@ Open http://127.0.0.1:8080. Stop with Ctrl+C (graceful shutdown).
 
 ### Configuration
 
-| Flag    | Env var     | Default                          |
-| ------- | ----------- | -------------------------------- |
-| `-host` | `HEPH_HOST` | `127.0.0.1`                      |
-| `-port` | `HEPH_PORT` | `8080`                           |
-| `-db`   | `HEPH_DB`   | `<user config dir>/heph/heph.db` |
+| Flag    | Env var     | Default                              |
+|---------|-------------|--------------------------------------|
+| `-host` | `HEPH_HOST` | `127.0.0.1`                          |
+| `-port` | `HEPH_PORT` | `8080`                               |
+| `-db`   | `HEPH_DB`   | `<user config dir>/heph/heph.db`     |
 
 Flags override environment variables. The user config dir is `~/.config` on Linux, `~/Library/Application Support` on macOS, `%AppData%` on Windows. The database and its directory are created automatically.
 
@@ -46,17 +92,59 @@ Flags override environment variables. The user config dir is `~/.config` on Linu
 
 1. **Projects → Add project**, enter an absolute directory path, **Register**.
 2. The project appears on the dashboard and project list; click it for details.
-3. **Remove registration** on the details page deletes the record from Heph only. The directory is never modified.
+3. The **Languages** section fills in automatically. Use **Rescan** after changing the project.
+4. In **Tests**, click **Run tests**. If Heph detected a build tool, leaving the command field empty uses the detected command; otherwise type the command, e.g. `go test ./...`. The page shows the result when the command finishes.
+5. **Remove registration** on the details page deletes the record from Heph only. The directory is never modified.
+
+### Language detection
+
+Recognized languages: Go, Rust, Java, Kotlin, JavaScript, TypeScript, Python, C, C++, C#, PHP, Ruby, Swift, Dart, HTML, CSS, SCSS, Shell, PowerShell, SQL, Lua, Markdown, Dockerfile, Makefile. Mappings live in `internal/languages/languages.go`.
+
+Excluded directories: `.git`, `node_modules`, `vendor`, `target`, `dist`, `build`, `.venv`, `venv`, `__pycache__`, `.idea`, `.vscode`. Symbolic links and binary files are skipped.
+
+### Test command detection
+
+Heph checks the project root only and detects build tools, not test frameworks — the build tool runs whichever framework the project uses (JUnit, TestNG, Jest, RSpec, ...).
+
+| Found in project root | Suggested command |
+|---|---|
+| `mvnw` / `mvnw.cmd`, else `pom.xml` | `./mvnw -B test`, else `mvn -B test` |
+| `gradlew` / `gradlew.bat`, else `build.gradle(.kts)` / `settings.gradle(.kts)` | `./gradlew test --console=plain`, else `gradle test --console=plain` |
+| `go.mod` | `go test -v ./...` |
+| `Cargo.toml` | `cargo test` |
+| `*.sln`, `*.csproj`, `*.fsproj` | `dotnet test --logger "console;verbosity=normal"` |
+| `package.json` with a `test` script | `npm test`, or `yarn test` / `pnpm test` / `bun run test` when that lockfile exists |
+| `deno.json(c)` | `deno test` |
+| `pytest.ini`, `conftest.py`, or pytest config in `pyproject.toml` / `setup.cfg` / `tox.ini` | `python3 -m pytest -v` |
+| Python project with a `tests/` or `test/` folder (no pytest config) | `python3 -m unittest discover -v -s tests` |
+| `composer.json` with a `test` script, else `phpunit.xml(.dist)` | `composer test`, else `vendor/bin/phpunit` or `phpunit` |
+| `.rspec`, else `Rakefile` | `rspec --format documentation`, else `rake test` (prefixed with `bundle exec` when a `Gemfile` exists) |
+| `Package.swift` | `swift test` |
+| `pubspec.yaml` | `flutter test` for Flutter projects, else `dart test` |
+| `mix.exs` | `mix test --trace` |
+| `CMakeLists.txt` | `ctest --test-dir build --output-on-failure` (project must already be built in `build/`) |
+| `Makefile` with a `test` target | `make test` |
+
+On Windows, wrappers use their `.cmd` / `.bat` variants and Python uses `python`. When several tools are found, each appears as a chip that fills in its command.
+
+Commands run in the project directory **without a shell**: pipes, `&&`, redirects and environment variables are not interpreted. Quotes group arguments with spaces. A run is stopped after 10 minutes, and output is capped at 1 MB per stream.
+
+After a run, Heph reads JUnit XML reports created or changed by that run from `target/surefire-reports/` and `build/test-results/*/` (root and first-level modules) to list every test.
 
 ## REST API
 
-| Method | Path                 | Description                                       |
-| ------ | -------------------- | ------------------------------------------------- |
-| GET    | `/api/health`        | Liveness check                                    |
-| GET    | `/api/projects`      | List projects                                     |
-| POST   | `/api/projects`      | Register `{"path": "/abs/dir"}` → 201 / 400 / 409 |
-| GET    | `/api/projects/{id}` | Get one project → 200 / 404                       |
-| DELETE | `/api/projects/{id}` | Remove registration → 204 / 404                   |
+| Method | Path | Description |
+|---|---|---|
+| GET | `/api/health` | Liveness check |
+| GET | `/api/projects` | List projects |
+| POST | `/api/projects` | Register `{"path": "/abs/dir"}` → 201 / 400 / 409 |
+| GET | `/api/projects/{id}` | Get one project → 200 / 404 |
+| DELETE | `/api/projects/{id}` | Remove registration → 204 / 404 |
+| GET | `/api/projects/{id}/languages` | Language statistics and analysis status |
+| POST | `/api/projects/{id}/languages/scan` | Start a rescan in the background → 202 |
+| PUT | `/api/projects/{id}/test-command` | Save the test command `{"command": "go test ./..."}`; empty clears it |
+| POST | `/api/projects/{id}/test-runs` | Run tests and respond when finished → 200 with the result / 400 / 409 |
+| GET | `/api/projects/{id}/test-runs/latest` | Most recent test run → 200 / 404 |
 
 Errors are returned as `{"error": "message"}`.
 
@@ -71,17 +159,46 @@ Tests use temporary directories and isolated databases only.
 ## Project layout
 
 ```
-cmd/heph            entry point: config, DB, server, signal handling
-internal/config     flags + environment
-internal/database   SQLite open, migrations (PRAGMA user_version), queries
-internal/projects   path validation and registration service
-internal/server     routing, middleware, API and page handlers
-web/                embedded templates/ and static/
+cmd/heph             entry point: config, DB, analyzer, server, signal handling
+internal/config      flags + environment
+internal/database    SQLite open, migrations (PRAGMA user_version), queries
+internal/projects    path validation and registration service
+internal/languages   language definitions, directory scanner, background analyzer
+internal/runner      command execution, test command detection, test report parsing
+internal/server      routing, middleware, API and page handlers
+web/                 embedded templates/ and static/
 ```
+
+## Troubleshooting
+
+| Problem | Fix |
+|---|---|
+| `listen on 127.0.0.1:8080: address already in use` | Another program uses the port. Start with `-port 9090`. |
+| Console shows `command "mvn" not found` (or similar) | The tool isn't installed or isn't on `PATH` for the user running Heph. Install it, or enter the full path to the executable. |
+| `npm test` fails with missing modules | Dependencies aren't installed. Run `npm install` in the project first. The same applies to `bundle install`, `composer install`, `pip install` and others. |
+| Gradle run shows output but no test list | Gradle skipped tests because nothing changed, so no new report was written. Add `--rerun-tasks` to the command. |
+| CTest reports no tests | The project must be configured and built in `build/` first, e.g. `cmake -B build && cmake --build build`. |
+| Command with `&&`, `\|` or `VAR=value` doesn't work | Commands run without a shell. Call a shell explicitly: `sh -c "npm ci && npm test"` or `cmd /c "npm ci && npm test"`. |
+| Windows: `python3` not found | Heph suggests `python` on Windows. If you saved `python3`, clear the field or change it. |
+| Run stops after 10 minutes with TIMED OUT | Runs are limited to 10 minutes. Run a smaller test selection. |
+| Project shows a **missing** badge | The registered directory was moved, renamed or deleted. Remove the registration and add the new path. |
+
+## Roadmap
+
+Planned, roughly in order:
+
+- Test status on the dashboard and project list, with a run history per project
+- Lint and build actions next to tests, using the same console
+- Structured results for Go (`go test -json`), like the Maven/Gradle test list
 
 ## Security notes
 
 - Binds to `127.0.0.1` by default. There is no authentication; binding to another interface logs a warning and exposes the API to anyone who can reach it.
 - When bound to loopback, requests with a non-local `Host` header are rejected (DNS-rebinding protection). State-changing requests with a foreign `Origin` are rejected, and `POST` requires `application/json` (CSRF protection).
-- Path validation only reads metadata and lists one directory entry. Heph never writes to, or deletes from, registered directories.
+- Path validation and language scanning only read files. Heph itself never writes to, or deletes from, registered directories. Test commands you run can, like running them in a terminal (for example Maven writes `target/`).
+- **Test runs execute commands on your machine** with Heph's permissions. Anyone who can reach Heph's address can run commands, so keep it bound to `127.0.0.1`.
 - Paths are canonicalised (cleaned, symlinks resolved) so the same directory cannot be registered twice under different spellings.
+
+## Contributing
+
+See [CONTRIBUTING.md](CONTRIBUTING.md). To report a security problem, see [SECURITY.md](SECURITY.md).
