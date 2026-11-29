@@ -33,6 +33,12 @@ func TestDetect(t *testing.T) {
 	if win {
 		mvnw, gradlew, py = `.\mvnw.cmd -B test`, `.\gradlew.bat test --console=plain`, "python -m pytest -v"
 	}
+	py2 := "python3"
+	phpunitBin, phpunitCmd := "vendor/bin/phpunit", "vendor/bin/phpunit"
+	if win {
+		py2 = "python"
+		phpunitBin, phpunitCmd = `vendor\bin\phpunit.bat`, `vendor\bin\phpunit.bat`
+	}
 	wrapper := map[bool]string{true: "mvnw.cmd", false: "mvnw"}[win]
 	gwrapper := map[bool]string{true: "gradlew.bat", false: "gradlew"}[win]
 
@@ -55,6 +61,29 @@ func TestDetect(t *testing.T) {
 		{"pytest pyproject", map[string]string{"pyproject.toml": "[tool.pytest.ini_options]"}, []string{py}},
 		{"pyproject without pytest", map[string]string{"pyproject.toml": "[project]"}, nil},
 		{"multiple, java first", map[string]string{"go.mod": "", "pom.xml": ""}, []string{"mvn -B test", "go test -v ./..."}},
+		{"yarn", map[string]string{"package.json": `{"scripts":{"test":"vitest"}}`, "yarn.lock": ""}, []string{"yarn test"}},
+		{"pnpm", map[string]string{"package.json": `{"scripts":{"test":"vitest"}}`, "pnpm-lock.yaml": ""}, []string{"pnpm test"}},
+		{"bun", map[string]string{"package.json": `{"scripts":{"test":"bun test"}}`, "bun.lock": ""}, []string{"bun run test"}},
+		{"lockfile without test script", map[string]string{"package.json": `{}`, "yarn.lock": ""}, nil},
+		{"deno", map[string]string{"deno.json": "{}"}, []string{"deno test"}},
+		{"unittest", map[string]string{"requirements.txt": "", "tests/test_a.py": ""}, []string{py2 + " -m unittest discover -v -s tests"}},
+		{"unittest test dir", map[string]string{"setup.py": "", "test/test_a.py": ""}, []string{py2 + " -m unittest discover -v -s test"}},
+		{"python without tests", map[string]string{"requirements.txt": ""}, nil},
+		{"pytest beats unittest", map[string]string{"pytest.ini": "", "tests/test_a.py": ""}, []string{py}},
+		{"composer script", map[string]string{"composer.json": `{"scripts":{"test":"phpunit"}}`}, []string{"composer test"}},
+		{"composer script list", map[string]string{"composer.json": `{"scripts":{"test":["@lint","phpunit"]}}`}, []string{"composer test"}},
+		{"phpunit global", map[string]string{"phpunit.xml.dist": ""}, []string{"phpunit"}},
+		{"phpunit vendor", map[string]string{"phpunit.xml": "", phpunitBin: ""}, []string{phpunitCmd}},
+		{"rspec", map[string]string{".rspec": "", "Gemfile": ""}, []string{"bundle exec rspec --format documentation"}},
+		{"rake", map[string]string{"Rakefile": ""}, []string{"rake test"}},
+		{"swift", map[string]string{"Package.swift": ""}, []string{"swift test"}},
+		{"dart", map[string]string{"pubspec.yaml": "name: x\n"}, []string{"dart test"}},
+		{"flutter", map[string]string{"pubspec.yaml": "dependencies:\n  flutter:\n    sdk: flutter\n"}, []string{"flutter test"}},
+		{"elixir", map[string]string{"mix.exs": ""}, []string{"mix test --trace"}},
+		{"cmake", map[string]string{"CMakeLists.txt": ""}, []string{"ctest --test-dir build --output-on-failure"}},
+		{"make test target", map[string]string{"Makefile": "build:\n\tgo build\ntest: build\n\tgo test\n"}, []string{"make test"}},
+		{"make assignment only", map[string]string{"Makefile": "test := foo\nall:\n"}, nil},
+		{"go with make", map[string]string{"go.mod": "", "Makefile": "test:\n\tgo test\n"}, []string{"go test -v ./...", "make test"}},
 		{"plain java only", map[string]string{"src/Main.java": "class Main {}"}, nil},
 		{"nested markers ignored", map[string]string{"sub/pom.xml": "", "sub/go.mod": ""}, nil},
 		{"empty", nil, nil},

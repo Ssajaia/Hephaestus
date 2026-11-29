@@ -7,6 +7,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"regexp"
 	"runtime"
 	"strconv"
 	"strings"
@@ -61,15 +62,85 @@ func Detect(dir string) []Suggestion {
 	if globAny(dir, "*.sln", "*.csproj", "*.fsproj") {
 		add(".NET", `dotnet test --logger "console;verbosity=normal"`)
 	}
-	if hasNpmTestScript(filepath.Join(dir, "package.json")) {
-		add("npm", "npm test")
-	}
-	if has("pytest.ini") || has("conftest.py") || fileContains(dir, "pytest", "pyproject.toml", "setup.cfg", "tox.ini") {
-		py := "python3"
-		if windows {
-			py = "python"
+	if hasScript(filepath.Join(dir, "package.json"), "scripts", "test") {
+		switch {
+		case has("bun.lockb"), has("bun.lock"):
+			add("Bun", "bun run test")
+		case has("pnpm-lock.yaml"):
+			add("pnpm", "pnpm test")
+		case has("yarn.lock"):
+			add("Yarn", "yarn test")
+		default:
+			add("npm", "npm test")
 		}
+	}
+	if has("deno.json") || has("deno.jsonc") {
+		add("Deno", "deno test")
+	}
+
+	py := "python3"
+	if windows {
+		py = "python"
+	}
+	switch {
+	case has("pytest.ini") || has("conftest.py") || fileContains(dir, "pytest", "pyproject.toml", "setup.cfg", "tox.ini"):
 		add("pytest", py+" -m pytest -v")
+	case has("pyproject.toml") || has("setup.py") || has("setup.cfg") || has("requirements.txt"):
+		// unittest is built in; suggest it only when a test folder exists.
+		for _, d := range []string{"tests", "test"} {
+			if isDir(filepath.Join(dir, d)) {
+				add("unittest", py+" -m unittest discover -v -s "+d)
+				break
+			}
+		}
+	}
+
+	switch {
+	case hasScript(filepath.Join(dir, "composer.json"), "scripts", "test"):
+		add("Composer", "composer test")
+	case has("phpunit.xml") || has("phpunit.xml.dist"):
+		switch {
+		case windows && has(`vendor\bin\phpunit.bat`):
+			add("PHPUnit", `vendor\bin\phpunit.bat`)
+		case !windows && has("vendor/bin/phpunit"):
+			add("PHPUnit", "vendor/bin/phpunit")
+		default:
+			add("PHPUnit", "phpunit")
+		}
+	}
+
+	bundle := func(cmd string) string {
+		if has("Gemfile") {
+			return "bundle exec " + cmd
+		}
+		return cmd
+	}
+	switch {
+	case has(".rspec"):
+		add("RSpec", bundle("rspec --format documentation"))
+	case has("Rakefile"):
+		add("Rake", bundle("rake test"))
+	}
+
+	if has("Package.swift") {
+		add("Swift", "swift test")
+	}
+	if has("pubspec.yaml") {
+		if fileContains(dir, "sdk: flutter", "pubspec.yaml") {
+			add("Flutter", "flutter test")
+		} else {
+			add("Dart", "dart test")
+		}
+	}
+	if has("mix.exs") {
+		add("Mix", "mix test --trace")
+	}
+	if has("CMakeLists.txt") {
+		// Runs tests of an already configured and built project in ./build.
+		add("CTest", "ctest --test-dir build --output-on-failure")
+	}
+	if hasMakeTest(dir) {
+		add("Make", "make test")
 	}
 	return out
 }
@@ -98,9 +169,10 @@ func fileContains(dir, substr string, names ...string) bool {
 	return false
 }
 
-// hasNpmTestScript reports whether package.json defines a real test script
-// (not npm's generated "no test specified" placeholder).
-func hasNpmTestScript(path string) bool {
+// hasScript reports whether a JSON manifest (package.json, composer.json)
+// defines a real script under section.name, ignoring npm's generated
+// "no test specified" placeholder.
+func hasScript(path, section, name string) bool {
 	info, err := os.Stat(path)
 	if err != nil || info.Size() > 1<<20 {
 		return false
@@ -109,14 +181,51 @@ func hasNpmTestScript(path string) bool {
 	if err != nil {
 		return false
 	}
-	var pkg struct {
-		Scripts map[string]string `json:"scripts"`
-	}
-	if json.Unmarshal(b, &pkg) != nil {
+	var manifest map[string]json.RawMessage
+	if json.Unmarshal(b, &manifest) != nil {
 		return false
 	}
-	script := strings.TrimSpace(pkg.Scripts["test"])
+	var scripts map[string]json.RawMessage
+	if json.Unmarshal(manifest[section], &scripts) != nil {
+		return false
+	}
+	raw, ok := scripts[name]
+	if !ok {
+		return false
+	}
+	// Composer allows a string or a list of commands.
+	var script string
+	if json.Unmarshal(raw, &script) != nil {
+		var list []string
+		if json.Unmarshal(raw, &list) != nil || len(list) == 0 {
+			return false
+		}
+		script = strings.Join(list, " ")
+	}
+	script = strings.TrimSpace(script)
 	return script != "" && !strings.Contains(script, "no test specified")
+}
+
+func isDir(path string) bool {
+	info, err := os.Stat(path)
+	return err == nil && info.IsDir()
+}
+
+// makeTestTarget matches a "test:" rule (but not a "test := value" assignment).
+var makeTestTarget = regexp.MustCompile(`(?m)^test\s*:([^=]|$)`)
+
+// hasMakeTest reports whether a root Makefile defines a test target.
+func hasMakeTest(dir string) bool {
+	for _, name := range []string{"Makefile", "makefile", "GNUmakefile"} {
+		p := filepath.Join(dir, name)
+		if info, err := os.Stat(p); err != nil || info.Size() > 1<<20 {
+			continue
+		}
+		if b, err := os.ReadFile(p); err == nil && makeTestTarget.Match(b) {
+			return true
+		}
+	}
+	return false
 }
 
 // ---- Test reports ----
