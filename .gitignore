@@ -1,6 +1,8 @@
 /heph
 /heph.exe
 /dist/
+/build/
+/notes.md
 *.db
 *.db-shm
 *.db-wal
