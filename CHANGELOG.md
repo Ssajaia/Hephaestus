@@ -7,6 +7,56 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.2.0] - 2026-11-29
+
+### Added
+
+- Language statistics on the project page: a GitHub-style stacked bar and
+  legend with each language's percentage and size, based on bytes of
+  recognized source files. 22 languages plus Dockerfile and Makefile, with
+  centralized extension, filename and color mappings.
+- Safe directory scanner: skips excluded directories (`.git`,
+  `node_modules`, `vendor`, `target`, `dist`, `build`, `.venv`, `venv`,
+  `__pycache__`, `.idea`, `.vscode`), symbolic links, binary files and
+  unreadable entries; reads at most 8 KB per file.
+- Background language analysis on registration, manual rescan, loading
+  state, and analysis of existing projects on first startup. Interrupted
+  analyses are marked failed on the next start.
+- Test runs: a per-project test command executed without a shell, with
+  captured stdout and stderr, exit code, duration and status (passed,
+  failed, timed out, error). 10-minute timeout, 1 MB output cap per stream,
+  one run per project at a time.
+- Terminal-style results console on the project page.
+- Test command detection from project root files: Maven, Gradle (wrappers
+  preferred), Go, Cargo, .NET, npm/Yarn/pnpm/Bun, Deno, pytest, unittest,
+  Composer/PHPUnit, RSpec/Rake, Swift, Dart/Flutter, Mix, CTest and Make.
+  Running with an empty command field uses the detected command.
+- Test summaries for Maven and Gradle from JUnit XML reports: counts and a
+  list of every test (passed, failed with message, skipped). Only reports
+  written by the current run are used.
+- API endpoints: `GET /api/projects/{id}/languages`,
+  `POST /api/projects/{id}/languages/scan`,
+  `PUT /api/projects/{id}/test-command`, `POST /api/projects/{id}/test-runs`,
+  `GET /api/projects/{id}/test-runs/latest`.
+- Database migrations for language analysis, language statistics, test
+  commands and command run history (last 20 runs per project).
+
+### Changed
+
+- Removed the hint below the project details panel; the removal
+  confirmation dialog still states that files are not touched.
+
+### Security
+
+- Test runs execute commands on the local machine with Heph's permissions.
+  Heph has no authentication, so anyone who can reach its address can run
+  commands. Keep the default `127.0.0.1` binding.
+
+### Upgrade notes
+
+- The database is migrated automatically on first start. Existing projects
+  are analyzed for language statistics once, in the background.
+
 ## [0.1.0] - 2026-11-27
 
 ### Added
@@ -33,5 +83,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Tests for configuration, database, project registration and HTTP handlers.
 - GitHub Actions workflow building and testing on Linux, Windows and macOS.
 
-[Unreleased]: https://github.com/ssajaia/hephaestus/compare/v0.1.0...HEAD
-[0.1.0]: https://github.com/ssajaia/hephaestus/releases/tag/v0.1.0
+[Unreleased]: https://github.com/Ssajaia/Hephaestus/compare/v0.2.0...HEAD
+[0.2.0]: https://github.com/Ssajaia/Hephaestus/compare/v0.1.0...v0.2.0
+[0.1.0]: https://github.com/Ssajaia/Hephaestus/releases/tag/v0.1.0
