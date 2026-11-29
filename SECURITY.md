@@ -1,0 +1,32 @@
+# Security Policy
+
+## Supported versions
+
+Only the latest release receives security fixes.
+
+## Reporting a vulnerability
+
+Please do not open a public issue for security problems.
+
+Report it privately through GitHub: go to the repository's **Security** tab
+and choose **Report a vulnerability**. Include the Heph version, your
+operating system, steps to reproduce, and the impact you observed.
+
+You will get a response as soon as possible. Please allow time for a fix to
+be released before disclosing the issue publicly.
+
+## Security model
+
+Heph is a single-user tool for your own machine. Keep this in mind when
+judging whether something is a vulnerability:
+
+- Heph has **no authentication**. It binds to `127.0.0.1` by default; anyone
+  who can reach its address can use every feature.
+- **Running tests executes commands** on the machine with the permissions of
+  the user running Heph. This is intended behavior, not a vulnerability.
+- Heph rejects requests with a non-local `Host` header when bound to
+  loopback (DNS rebinding) and rejects cross-origin state-changing requests
+  (CSRF). Bypasses of these protections **are** vulnerabilities.
+- Heph itself must never write to or delete from registered project
+  directories. Language scanning must not follow symbolic links out of the
+  project. Violations of either are vulnerabilities.
