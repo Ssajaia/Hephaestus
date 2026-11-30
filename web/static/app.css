@@ -157,3 +157,13 @@ input[type=text]:focus { border-color: var(--accent); outline: none; }
 .case-passed .case-mark { color: var(--ok); }
 .case-failed .case-mark, .case-failed .case-name { color: var(--danger); }
 .case-skipped .case-mark, .case-skipped .case-name { color: var(--muted); }
+.console-summary .warn { color: var(--warn); }
+.console-issues { list-style: none; margin: 0; padding: 8px 14px; border-bottom: 1px solid var(--border); max-height: 320px; overflow: auto; }
+.console-issues li { padding: 1px 0; }
+.issue-mark { display: inline-block; width: 1ch; font-weight: 700; }
+.issue-error .issue-mark { color: var(--danger); }
+.issue-warning .issue-mark { color: var(--warn); }
+.issue-info .issue-mark { color: var(--muted); }
+.issue-loc { color: #9fb3c8; }
+.issue-rule { color: var(--muted); }
+.issue-rule::before { content: "· "; }

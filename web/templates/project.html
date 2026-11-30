@@ -58,15 +58,20 @@
   {{end}}
 </section>
 
-{{with .Tests}}
-<section class="panel" id="tests" data-project="{{$.Data.ID}}" data-running="{{.Running}}" data-last-run="{{if .HasRun}}{{.Run.ID}}{{end}}">
-  <div class="panel-head"><h2>Tests</h2></div>
-  <form class="form" id="test-form" novalidate>
-    <label for="test-command">Test command</label>
+{{range .Panels}}{{template "run-panel" .}}{{end}}
+
+<p class="form-error" id="page-error" role="alert" hidden></p>
+{{end}}{{end}}
+
+{{define "run-panel"}}{{$p := .}}
+<section class="panel" id="{{.Kind}}-panel" data-run-panel data-kind="{{.Kind}}" data-project="{{.ProjectID}}" data-running="{{.Running}}" data-last-run="{{if .HasRun}}{{.Run.ID}}{{end}}">
+  <div class="panel-head"><h2>{{.Title}}</h2></div>
+  <form class="form" novalidate>
+    <label for="{{.Kind}}-command">{{.CommandLabel}}</label>
     <div class="row">
-      <input id="test-command" name="command" type="text" class="mono" value="{{.Command}}" placeholder="{{if .Detected}}{{(index .Detected 0).Command}}{{else}}go test ./...{{end}}" autocomplete="off" spellcheck="false" data-detected="{{if .Detected}}{{(index .Detected 0).Command}}{{end}}">
+      <input id="{{.Kind}}-command" name="command" type="text" class="mono" value="{{.Command}}" placeholder="{{if .Detected}}{{(index .Detected 0).Command}}{{else}}{{index .Examples 0}}{{end}}" autocomplete="off" spellcheck="false" data-detected="{{if .Detected}}{{(index .Detected 0).Command}}{{end}}">
       <button class="btn" type="button" data-save-command>Save</button>
-      <button class="btn primary" type="submit" data-run-tests {{if .Running}}disabled{{end}}>Run tests</button>
+      <button class="btn primary" type="submit" data-run {{if .Running}}disabled{{end}}>{{.RunLabel}}</button>
     </div>
     {{if .Detected}}
     <div class="detected">
@@ -89,7 +94,7 @@
     {{if .HasRun}}{{with .Run}}
     <div class="console {{.Status}}" data-console-result>
       <div class="console-head">
-        <span class="console-status">{{if eq .Status "passed"}}PASSED{{else if eq .Status "failed"}}FAILED{{else if eq .Status "timed_out"}}TIMED OUT{{else}}ERROR{{end}}</span>
+        <span class="console-status">{{if eq .Status "passed"}}{{$p.PassLabel}}{{else if eq .Status "failed"}}{{$p.FailLabel}}{{else if eq .Status "timed_out"}}TIMED OUT{{else}}ERROR{{end}}</span>
         <span class="console-meta">exit {{if lt .ExitCode 0}}—{{else}}{{.ExitCode}}{{end}}</span>
         <span class="console-meta">{{duration .DurationMS}}</span>
         <span class="console-meta console-time">{{date .StartedAt}}</span>
@@ -113,6 +118,17 @@
       </ul>
       {{end}}
       {{end}}
+      {{with .Lint}}
+      <div class="console-summary">
+        {{if .Errors}}<span class="bad">{{.Errors}} error{{if ne .Errors 1}}s{{end}}</span>{{end}}
+        {{if .Warnings}}<span class="warn">{{.Warnings}} warning{{if ne .Warnings 1}}s{{end}}</span>{{end}}
+        {{if .Infos}}<span class="muted">{{.Infos}} info</span>{{end}}
+      </div>
+      <ul class="console-issues">
+        {{range .Issues}}<li class="issue-{{.Severity}}"><span class="issue-mark">{{if eq .Severity "error"}}✗{{else if eq .Severity "warning"}}!{{else}}i{{end}}</span> <span class="issue-loc">{{.File}}:{{.Line}}{{if .Column}}:{{.Column}}{{end}}</span> <span class="issue-msg">{{.Message}}</span>{{if .Rule}} <span class="issue-rule">{{.Rule}}</span>{{end}}</li>{{end}}
+        {{if gt (add .Errors .Warnings .Infos) (len .Issues)}}<li class="muted">… and {{sub (add .Errors .Warnings .Infos) (len .Issues)}} more</li>{{end}}
+      </ul>
+      {{end}}
       <pre class="console-body"><span class="console-prompt">$</span> {{.Command}}
 {{if .Stdout}}{{.Stdout}}{{end}}{{if and (not .Stdout) (not .Stderr) (not .Error)}}<span class="console-dim">(no output)</span>{{end}}</pre>
       {{if .Stderr}}
@@ -124,13 +140,10 @@
     </div>
     {{end}}{{else}}
     <div class="empty" data-console-empty {{if .Running}}hidden{{end}}>
-      <p class="empty-title">No test runs yet</p>
-      <p class="muted">{{if .Command}}Click “Run tests” to execute <code>{{.Command}}</code>.{{else if .Detected}}Click “Run tests” to execute <code>{{(index .Detected 0).Command}}</code>.{{else}}Enter the command that runs this project’s tests, e.g. <code>go test ./...</code>, <code>npm test</code> or <code>pytest</code>.{{end}}</p>
+      <p class="empty-title">{{.EmptyTitle}}</p>
+      <p class="muted">{{if .Command}}Click “{{.RunLabel}}” to execute <code>{{.Command}}</code>.{{else if .Detected}}Click “{{.RunLabel}}” to execute <code>{{(index .Detected 0).Command}}</code>.{{else}}Enter the command to run, e.g. {{range $i, $e := .Examples}}{{if $i}}, {{end}}<code>{{$e}}</code>{{end}}.{{end}}</p>
     </div>
     {{end}}
   </div>
 </section>
 {{end}}
-
-<p class="form-error" role="alert" hidden></p>
-{{end}}{{end}}
