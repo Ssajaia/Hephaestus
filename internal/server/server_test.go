@@ -276,6 +276,10 @@ func TestHelperProcess(t *testing.T) {
 		os.WriteFile(filepath.Join("target", "surefire-reports", "TEST-A.xml"),
 			[]byte(`<testsuite><testcase classname="com.a.ATest" name="works"/><testcase classname="com.a.ATest" name="breaks"><failure message="expected 1"/></testcase></testsuite>`), 0o644)
 		os.Exit(1)
+	case "lint":
+		fmt.Println("main.go:2:1: exported function Run should have comment (revive)")
+		fmt.Println("main.go:5:9: Error return value is not checked (errcheck)")
+		os.Exit(1)
 	case "fail":
 		fmt.Println("--- FAIL: TestX")
 		fmt.Fprintln(os.Stderr, "boom <b>not html</b>")
@@ -402,6 +406,70 @@ func TestDetectedCommandAndSummaryOnPage(t *testing.T) {
 
 	page = do(t, s, "GET", "/projects/"+jsonNum(p.ID), "").Body.String()
 	for _, want := range []string{"2 tests", "1 passed", "1 failed", "com.a.ATest.breaks", "expected 1"} {
+		if !strings.Contains(page, want) {
+			t.Errorf("page missing %q", want)
+		}
+	}
+}
+
+func TestLintPanelFlow(t *testing.T) {
+	s := newTestServer(t)
+	dir, _ := filepath.EvalSymlinks(t.TempDir())
+	os.WriteFile(filepath.Join(dir, "go.mod"), []byte("module x\n"), 0o644)
+	os.WriteFile(filepath.Join(dir, "main.go"), []byte("package main\n"), 0o644)
+	rec := do(t, s, "POST", "/api/projects", jsonPath(dir))
+	var p projects.Project
+	json.Unmarshal(rec.Body.Bytes(), &p)
+	s.analyzer.Wait()
+	base := "/api/projects/" + jsonNum(p.ID)
+
+	page := do(t, s, "GET", "/projects/"+jsonNum(p.ID), "").Body.String()
+	for _, want := range []string{"Code quality", `data-kind="lint"`, `data-kind="test"`, `data-use-command="golangci-lint run"`, `data-use-command="go vet ./..."`, "Run checks"} {
+		if !strings.Contains(page, want) {
+			t.Errorf("page missing %q", want)
+		}
+	}
+
+	if rec := do(t, s, "PUT", base+"/commands/bogus", `{"command":"x"}`); rec.Code != http.StatusNotFound {
+		t.Errorf("unknown kind: %d", rec.Code)
+	}
+	if rec := do(t, s, "GET", base+"/runs/lint/latest", ""); rec.Code != http.StatusNotFound {
+		t.Errorf("latest before run: %d", rec.Code)
+	}
+
+	t.Setenv("HEPH_HELPER", "lint")
+	body, _ := json.Marshal(map[string]string{"command": runner.JoinArgs([]string{os.Args[0], "-test.run=^TestHelperProcess$"})})
+	if rec := do(t, s, "PUT", base+"/commands/lint", string(body)); rec.Code != http.StatusOK {
+		t.Fatalf("set lint command: %d %s", rec.Code, rec.Body)
+	}
+	rec = do(t, s, "POST", base+"/runs/lint", "")
+	if rec.Code != http.StatusOK {
+		t.Fatalf("run lint: %d %s", rec.Code, rec.Body)
+	}
+	var run struct {
+		Kind string
+		Lint struct {
+			Warnings int
+			Issues   []struct {
+				File string
+				Line int
+				Rule string
+			}
+		}
+	}
+	json.Unmarshal(rec.Body.Bytes(), &run)
+	if run.Kind != "lint" || run.Lint.Warnings != 2 || run.Lint.Issues[1].Rule != "errcheck" {
+		t.Fatalf("run = %+v", run)
+	}
+	if rec := do(t, s, "GET", base+"/runs/lint/latest", ""); rec.Code != http.StatusOK {
+		t.Errorf("latest lint: %d", rec.Code)
+	}
+	if rec := do(t, s, "GET", base+"/runs/test/latest", ""); rec.Code != http.StatusNotFound {
+		t.Errorf("lint run reported as test run: %d", rec.Code)
+	}
+
+	page = do(t, s, "GET", "/projects/"+jsonNum(p.ID), "").Body.String()
+	for _, want := range []string{"ISSUES FOUND", "2 warnings", "main.go:5:9", "Error return value is not checked", "issue-rule"} {
 		if !strings.Contains(page, want) {
 			t.Errorf("page missing %q", want)
 		}

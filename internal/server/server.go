@@ -14,6 +14,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/ssajaia/hephaestus/internal/database"
 	"github.com/ssajaia/hephaestus/internal/languages"
 	"github.com/ssajaia/hephaestus/internal/projects"
 	"github.com/ssajaia/hephaestus/internal/runner"
@@ -66,9 +67,13 @@ func (s *Server) routes() http.Handler {
 	mux.HandleFunc("DELETE /api/projects/{id}", s.handleDeleteProject)
 	mux.HandleFunc("GET /api/projects/{id}/languages", s.handleGetLanguages)
 	mux.HandleFunc("POST /api/projects/{id}/languages/scan", s.handleScanLanguages)
-	mux.HandleFunc("PUT /api/projects/{id}/test-command", s.handleSetTestCommand)
-	mux.HandleFunc("POST /api/projects/{id}/test-runs", s.handleRunTests)
-	mux.HandleFunc("GET /api/projects/{id}/test-runs/latest", s.handleLatestTestRun)
+	mux.HandleFunc("PUT /api/projects/{id}/commands/{kind}", s.handleSetCommand)
+	mux.HandleFunc("POST /api/projects/{id}/runs/{kind}", s.handleRun)
+	mux.HandleFunc("GET /api/projects/{id}/runs/{kind}/latest", s.handleLatestRun)
+	// Test-specific paths from v0.2.0, kept for compatibility.
+	mux.HandleFunc("PUT /api/projects/{id}/test-command", withKind(database.RunKindTest, s.handleSetCommand))
+	mux.HandleFunc("POST /api/projects/{id}/test-runs", withKind(database.RunKindTest, s.handleRun))
+	mux.HandleFunc("GET /api/projects/{id}/test-runs/latest", withKind(database.RunKindTest, s.handleLatestRun))
 
 	mux.HandleFunc("/", s.handleNotFound)
 
@@ -82,6 +87,13 @@ func parseTemplates() (map[string]*template.Template, error) {
 		"percent":  formatPercent,
 		"duration": formatDuration,
 		"sub":      func(a, b int) int { return a - b },
+		"add": func(nums ...int) int {
+			total := 0
+			for _, n := range nums {
+				total += n
+			}
+			return total
+		},
 	}
 	pages := map[string]*template.Template{}
 	for _, name := range []string{"dashboard", "projects", "project", "error"} {
