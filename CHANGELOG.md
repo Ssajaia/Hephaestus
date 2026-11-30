@@ -7,6 +7,44 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.4.0] - 2026-11-30
+
+### Added
+
+- Stress testing panel on the project page: send GET requests to a local URL
+  with a number of virtual users (default 10, max 100) for a duration
+  (default 30 s, 5–300 s). Shows total requests, requests per second, average
+  response time, P95 latency and failed requests, with per-second charts for
+  throughput and latency. Running tests update live and can be stopped.
+- Built-in Go load generator; no external tool is required.
+- Limits: only loopback and private network targets, one test at a time,
+  10 s request timeout, response bodies read up to 1 MB, redirects and proxies
+  not followed. The last 20 results per project are stored.
+- API: `POST /api/projects/{id}/stress`, `POST /api/projects/{id}/stress/stop`,
+  `GET /api/projects/{id}/stress`.
+
+## [0.3.0] - 2026-11-30
+
+### Added
+
+- Code quality panel on the project page: run the project's linter with one
+  click and see every issue with file, line, column, severity and rule above
+  the raw output. Results are stored like test runs (last 20 per project).
+- Lint command detection from project root files: golangci-lint and go vet,
+  ESLint or the `lint` script (npm/Yarn/pnpm/Bun), Ruff, Clippy, Checkstyle
+  and PMD (Maven/Gradle), dotnet format, PHPStan, RuboCop and ShellCheck.
+- Lint output parsing for `file:line:col` output, ESLint "stylish", MSBuild
+  and Maven formats. Only files that exist in the project count as issues;
+  no report files are written into the project.
+- Generic run API: `PUT /api/projects/{id}/commands/{kind}`,
+  `POST /api/projects/{id}/runs/{kind}` and
+  `GET /api/projects/{id}/runs/{kind}/latest` for `test` and `lint`.
+
+### Changed
+
+- The test and code quality panels share one implementation. The v0.2.0
+  test endpoints still work.
+
 ## [0.2.0] - 2026-11-29
 
 ### Added
@@ -83,6 +121,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Tests for configuration, database, project registration and HTTP handlers.
 - GitHub Actions workflow building and testing on Linux, Windows and macOS.
 
+[Unreleased]: https://github.com/Ssajaia/Hephaestus/compare/v0.4.0...HEAD
+[0.4.0]: https://github.com/Ssajaia/Hephaestus/compare/v0.3.0...v0.4.0
 [0.3.0]: https://github.com/Ssajaia/Hephaestus/compare/v0.2.0...v0.3.0
 [0.2.0]: https://github.com/Ssajaia/Hephaestus/compare/v0.1.0...v0.2.0
 [0.1.0]: https://github.com/Ssajaia/Hephaestus/releases/tag/v0.1.0
