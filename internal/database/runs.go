@@ -9,9 +9,24 @@ import (
 	"time"
 )
 
-// RunKindTest identifies test executions. Future runners (lint, build) add
-// their own kinds and reuse the same table.
-const RunKindTest = "test"
+// Run kinds. Each kind has its own stored command and run history.
+const (
+	RunKindTest = "test"
+	RunKindLint = "lint"
+)
+
+// commandColumns maps a run kind to the projects column holding its command.
+// Only these fixed names are ever interpolated into SQL.
+var commandColumns = map[string]string{
+	RunKindTest: "test_command",
+	RunKindLint: "lint_command",
+}
+
+// ValidRunKind reports whether kind is a known run kind.
+func ValidRunKind(kind string) bool {
+	_, ok := commandColumns[kind]
+	return ok
+}
 
 // keepRunsPerKind bounds stored history per project and kind.
 const keepRunsPerKind = 20
@@ -30,34 +45,53 @@ type CommandRun struct {
 	Truncated  bool         `json:"truncated"`
 	Error      string       `json:"error,omitempty"`
 	StartedAt  time.Time    `json:"startedAt"`
-	Summary    *TestSummary `json:"summary"` // nil if no test reports were found
+	Summary    *TestSummary `json:"summary"` // tests: nil if no reports were found
+	Lint       *LintSummary `json:"lint"`    // lint: nil if no issues could be parsed
 }
 
-// TestCommand returns the configured test command for a project ("" if unset).
-func (db *DB) TestCommand(ctx context.Context, projectID int64) (string, error) {
+// Command returns the configured command of a kind for a project ("" if unset).
+func (db *DB) Command(ctx context.Context, projectID int64, kind string) (string, error) {
+	col, ok := commandColumns[kind]
+	if !ok {
+		return "", fmt.Errorf("unknown run kind %q", kind)
+	}
 	var cmd string
-	err := db.sql.QueryRowContext(ctx, `SELECT test_command FROM projects WHERE id = ?`, projectID).Scan(&cmd)
+	err := db.sql.QueryRowContext(ctx, `SELECT `+col+` FROM projects WHERE id = ?`, projectID).Scan(&cmd)
 	if errors.Is(err, sql.ErrNoRows) {
 		return "", ErrNotFound
 	}
 	if err != nil {
-		return "", fmt.Errorf("get test command: %w", err)
+		return "", fmt.Errorf("get %s command: %w", kind, err)
 	}
 	return cmd, nil
 }
 
-// SetTestCommand stores a project's test command.
-func (db *DB) SetTestCommand(ctx context.Context, projectID int64, command string) error {
-	res, err := db.sql.ExecContext(ctx, `UPDATE projects SET test_command = ? WHERE id = ?`, command, projectID)
+// SetCommand stores a project's command of a kind.
+func (db *DB) SetCommand(ctx context.Context, projectID int64, kind, command string) error {
+	col, ok := commandColumns[kind]
+	if !ok {
+		return fmt.Errorf("unknown run kind %q", kind)
+	}
+	res, err := db.sql.ExecContext(ctx, `UPDATE projects SET `+col+` = ? WHERE id = ?`, command, projectID)
 	if err != nil {
-		return fmt.Errorf("set test command: %w", err)
+		return fmt.Errorf("set %s command: %w", kind, err)
 	}
 	if n, err := res.RowsAffected(); err != nil {
-		return fmt.Errorf("set test command: %w", err)
+		return fmt.Errorf("set %s command: %w", kind, err)
 	} else if n == 0 {
 		return ErrNotFound
 	}
 	return nil
+}
+
+// TestCommand returns the configured test command for a project.
+func (db *DB) TestCommand(ctx context.Context, projectID int64) (string, error) {
+	return db.Command(ctx, projectID, RunKindTest)
+}
+
+// SetTestCommand stores a project's test command.
+func (db *DB) SetTestCommand(ctx context.Context, projectID int64, command string) error {
+	return db.SetCommand(ctx, projectID, RunKindTest, command)
 }
 
 // InsertRun stores a completed run and prunes old runs of the same kind.
@@ -67,19 +101,19 @@ func (db *DB) InsertRun(ctx context.Context, r CommandRun) (CommandRun, error) {
 		return CommandRun{}, fmt.Errorf("insert run: %w", err)
 	}
 	defer tx.Rollback()
-	summary := ""
-	if r.Summary != nil {
-		b, err := json.Marshal(r.Summary)
-		if err != nil {
-			return CommandRun{}, fmt.Errorf("encode summary: %w", err)
-		}
-		summary = string(b)
+	summary, err := encodeJSON(r.Summary)
+	if err != nil {
+		return CommandRun{}, err
+	}
+	lint, err := encodeJSON(r.Lint)
+	if err != nil {
+		return CommandRun{}, err
 	}
 	res, err := tx.ExecContext(ctx, `
-		INSERT INTO command_runs (project_id, kind, command, status, exit_code, duration_ms, stdout, stderr, truncated, error, started_at, summary)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		INSERT INTO command_runs (project_id, kind, command, status, exit_code, duration_ms, stdout, stderr, truncated, error, started_at, summary, lint_summary)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 		r.ProjectID, r.Kind, r.Command, r.Status, r.ExitCode, r.DurationMS, r.Stdout, r.Stderr, r.Truncated, r.Error,
-		r.StartedAt.UTC().Format(timeLayout), summary)
+		r.StartedAt.UTC().Format(timeLayout), summary, lint)
 	if err != nil {
 		return CommandRun{}, fmt.Errorf("insert run: %w", err)
 	}
@@ -102,12 +136,12 @@ func (db *DB) InsertRun(ctx context.Context, r CommandRun) (CommandRun, error) {
 // LatestRun returns the most recent run of a kind for a project, or ErrNotFound.
 func (db *DB) LatestRun(ctx context.Context, projectID int64, kind string) (CommandRun, error) {
 	var r CommandRun
-	var started, summary string
+	var started, summary, lint string
 	err := db.sql.QueryRowContext(ctx, `
-		SELECT id, project_id, kind, command, status, exit_code, duration_ms, stdout, stderr, truncated, error, started_at, summary
+		SELECT id, project_id, kind, command, status, exit_code, duration_ms, stdout, stderr, truncated, error, started_at, summary, lint_summary
 		FROM command_runs WHERE project_id = ? AND kind = ? ORDER BY id DESC LIMIT 1`, projectID, kind).
 		Scan(&r.ID, &r.ProjectID, &r.Kind, &r.Command, &r.Status, &r.ExitCode, &r.DurationMS,
-			&r.Stdout, &r.Stderr, &r.Truncated, &r.Error, &started, &summary)
+			&r.Stdout, &r.Stderr, &r.Truncated, &r.Error, &started, &summary, &lint)
 	if errors.Is(err, sql.ErrNoRows) {
 		return CommandRun{}, ErrNotFound
 	}
@@ -123,7 +157,25 @@ func (db *DB) LatestRun(ctx context.Context, projectID int64, kind string) (Comm
 			return CommandRun{}, fmt.Errorf("decode summary: %w", err)
 		}
 	}
+	if lint != "" {
+		r.Lint = &LintSummary{}
+		if err := json.Unmarshal([]byte(lint), r.Lint); err != nil {
+			return CommandRun{}, fmt.Errorf("decode lint summary: %w", err)
+		}
+	}
 	return r, nil
+}
+
+// encodeJSON returns "" for a nil pointer, otherwise its JSON encoding.
+func encodeJSON[T any](v *T) (string, error) {
+	if v == nil {
+		return "", nil
+	}
+	b, err := json.Marshal(v)
+	if err != nil {
+		return "", fmt.Errorf("encode run details: %w", err)
+	}
+	return string(b), nil
 }
 
 // TestSummary is a structured result parsed from test reports.
@@ -157,4 +209,29 @@ type TestFailure struct {
 	Class   string `json:"class"`
 	Name    string `json:"name"`
 	Message string `json:"message"`
+}
+
+// Lint issue severities.
+const (
+	SeverityError   = "error"
+	SeverityWarning = "warning"
+	SeverityInfo    = "info"
+)
+
+// LintSummary is the structured result parsed from linter output.
+type LintSummary struct {
+	Errors   int         `json:"errors"`
+	Warnings int         `json:"warnings"`
+	Infos    int         `json:"infos"`
+	Issues   []LintIssue `json:"issues"` // sorted by file and line, capped
+}
+
+// LintIssue is one problem reported by a linter.
+type LintIssue struct {
+	File     string `json:"file"` // relative to the project when inside it
+	Line     int    `json:"line"`
+	Column   int    `json:"column,omitempty"`
+	Severity string `json:"severity"`
+	Rule     string `json:"rule,omitempty"`
+	Message  string `json:"message"`
 }
