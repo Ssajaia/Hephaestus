@@ -60,6 +60,51 @@
 
 {{range .Panels}}{{template "run-panel" .}}{{end}}
 
+{{with .Stress}}
+<section class="panel" id="stress-panel" data-project="{{.ProjectID}}" data-running="{{.Running}}">
+  <div class="panel-head"><h2>Stress testing</h2></div>
+  <form class="form" novalidate>
+    <label for="stress-url">Target URL</label>
+    <div class="row">
+      <input id="stress-url" name="url" type="url" class="mono" value="{{.URL}}" placeholder="http://localhost:8080/" autocomplete="off" spellcheck="false">
+    </div>
+    <div class="row stress-options">
+      <label>Virtual users <input name="vus" type="number" min="1" max="{{.MaxVUs}}" value="{{.VUs}}"></label>
+      <label>Duration (s) <input name="durationS" type="number" min="{{.MinDurationS}}" max="{{.MaxDuration}}" value="{{.DurationS}}"></label>
+      <button class="btn primary" type="submit" data-stress-start>Start test</button>
+      <button class="btn danger" type="button" data-stress-stop hidden>Stop</button>
+    </div>
+    <p class="hint">Each virtual user sends GET requests in a loop. Only local targets (localhost or private network) are allowed; up to {{.MaxVUs}} users and {{.MaxDuration}} seconds. One test runs at a time.</p>
+    <p class="form-error" role="alert" hidden></p>
+  </form>
+  <div class="console-wrap">
+    <div class="console" data-stress-result hidden>
+      <div class="console-head">
+        <span class="console-status" data-stress-status></span>
+        <span class="console-meta" data-stress-meta></span>
+        <span class="console-meta console-time" data-stress-time></span>
+      </div>
+      <div class="stress-metrics">
+        <div><span class="metric-value" data-metric="requests"></span><span class="metric-label">requests</span></div>
+        <div><span class="metric-value" data-metric="rps"></span><span class="metric-label">requests/s</span></div>
+        <div><span class="metric-value" data-metric="avg"></span><span class="metric-label">avg response</span></div>
+        <div><span class="metric-value" data-metric="p95"></span><span class="metric-label">P95 latency</span></div>
+        <div><span class="metric-value" data-metric="failed"></span><span class="metric-label">failed</span></div>
+      </div>
+      <div class="stress-charts">
+        <figure><figcaption>Requests per second <span class="muted" data-chart-max="rps"></span></figcaption><svg class="stress-chart" data-chart="rps" viewBox="0 0 300 80" preserveAspectRatio="none" role="img" aria-label="Requests per second over time"></svg></figure>
+        <figure><figcaption>Average latency (ms) <span class="muted" data-chart-max="latency"></span></figcaption><svg class="stress-chart" data-chart="latency" viewBox="0 0 300 80" preserveAspectRatio="none" role="img" aria-label="Average latency over time"></svg></figure>
+      </div>
+      <div class="console-note error" data-stress-error hidden></div>
+    </div>
+    <div class="empty" data-stress-empty>
+      <p class="empty-title">No stress tests yet</p>
+      <p class="muted">Start your app, enter its URL and click “Start test”.</p>
+    </div>
+  </div>
+</section>
+{{end}}
+
 <p class="form-error" id="page-error" role="alert" hidden></p>
 {{end}}{{end}}
 

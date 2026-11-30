@@ -184,9 +184,122 @@ function initRunPanel(section) {
   }
 }
 
+const SVG_NS = "http://www.w3.org/2000/svg";
+
+// drawChart plots values as a line in a 300x80 viewBox and returns the maximum.
+function drawChart(svg, values, cls) {
+  svg.replaceChildren();
+  const maxV = Math.max(...values, 0);
+  if (values.length < 2 || maxV === 0) return maxV;
+  const step = 300 / (values.length - 1);
+  const points = values.map((v, i) => `${(i * step).toFixed(1)},${(78 - (v / maxV) * 74).toFixed(1)}`);
+  const line = document.createElementNS(SVG_NS, "polyline");
+  line.setAttribute("points", points.join(" "));
+  if (cls) line.setAttribute("class", cls);
+  svg.append(line);
+  return maxV;
+}
+
+function initStressPanel() {
+  const section = document.getElementById("stress-panel");
+  if (!section) return;
+  const id = section.dataset.project;
+  const form = section.querySelector("form");
+  const startBtn = form.querySelector("[data-stress-start]");
+  const stopBtn = form.querySelector("[data-stress-stop]");
+  const errorEl = form.querySelector(".form-error");
+  const resultEl = section.querySelector("[data-stress-result]");
+  const emptyEl = section.querySelector("[data-stress-empty]");
+  const q = (sel) => section.querySelector(sel);
+  const fmtMs = (ms) => (ms >= 1000 ? `${(ms / 1000).toFixed(2)}s` : `${ms.toFixed(ms < 10 ? 2 : 0)}ms`);
+  const labels = { running: "RUNNING", done: "FINISHED", stopped: "STOPPED", error: "ALL REQUESTS FAILED" };
+  let timer = null;
+
+  const setRunning = (running) => {
+    startBtn.disabled = running;
+    stopBtn.hidden = !running;
+    form.querySelectorAll("input").forEach((el) => (el.disabled = running));
+  };
+
+  const render = (run) => {
+    emptyEl.hidden = true;
+    resultEl.hidden = false;
+    resultEl.className = `console ${run.status}`;
+    q("[data-stress-status]").textContent = labels[run.status] || run.status.toUpperCase();
+    q("[data-stress-meta]").textContent = `${run.vus} VUs · ${Math.floor(run.elapsedMs / 1000)}s / ${run.durationS}s · ${run.url}`;
+    q("[data-stress-time]").textContent = new Date(run.startedAt).toLocaleString();
+    q('[data-metric="requests"]').textContent = run.requests.toLocaleString();
+    q('[data-metric="rps"]').textContent = run.rps.toFixed(1);
+    q('[data-metric="avg"]').textContent = fmtMs(run.avgMs);
+    q('[data-metric="p95"]').textContent = fmtMs(run.p95Ms);
+    const failed = q('[data-metric="failed"]');
+    failed.textContent = `${(run.requests ? (run.failed * 100) / run.requests : 0).toFixed(1)}%`;
+    failed.classList.toggle("bad", run.failed > 0);
+    // The last second is still in progress while running; leave it out.
+    const series = run.status === "running" ? run.series.slice(0, -1) : run.series;
+    const maxRps = drawChart(q('[data-chart="rps"]'), series.map((p) => p.requests));
+    const maxLat = drawChart(q('[data-chart="latency"]'), series.map((p) => p.avgMs), "latency");
+    q('[data-chart-max="rps"]').textContent = series.length > 1 ? `max ${maxRps}` : "";
+    q('[data-chart-max="latency"]').textContent = series.length > 1 ? `max ${fmtMs(maxLat)}` : "";
+    const errEl = q("[data-stress-error]");
+    errEl.textContent = run.error || "";
+    errEl.hidden = !run.error;
+  };
+
+  const poll = async () => {
+    clearTimeout(timer);
+    try {
+      const run = await apiRequest("GET", `/api/projects/${id}/stress`);
+      render(run);
+      setRunning(run.status === "running");
+      if (run.status === "running") timer = setTimeout(poll, 1000);
+    } catch (err) {
+      if (!/No stress tests/.test(err.message)) {
+        showError(errorEl, err.message);
+        timer = setTimeout(poll, 2000);
+      }
+    }
+  };
+
+  form.addEventListener("submit", async (e) => {
+    e.preventDefault();
+    showError(errorEl, "");
+    const body = {
+      url: form.elements.url.value.trim(),
+      vus: Number(form.elements.vus.value) || 0,
+      durationS: Number(form.elements.durationS.value) || 0,
+    };
+    if (!body.url) { showError(errorEl, "A target URL is required."); form.elements.url.focus(); return; }
+    setRunning(true);
+    try {
+      await apiRequest("POST", `/api/projects/${id}/stress`, body);
+      poll();
+    } catch (err) {
+      showError(errorEl, err.message);
+      setRunning(false);
+    }
+  });
+
+  stopBtn.addEventListener("click", async () => {
+    stopBtn.disabled = true;
+    try {
+      await apiRequest("POST", `/api/projects/${id}/stress/stop`);
+    } catch (err) {
+      showError(errorEl, err.message);
+    } finally {
+      stopBtn.disabled = false;
+      poll();
+    }
+  });
+
+  setRunning(section.dataset.running === "true");
+  poll();
+}
+
 document.addEventListener("DOMContentLoaded", () => {
   initAddForm();
   initRemoveButtons();
   initLanguages();
   document.querySelectorAll("[data-run-panel]").forEach(initRunPanel);
+  initStressPanel();
 });

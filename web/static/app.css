@@ -75,8 +75,8 @@ h2 { font-size: 14px; }
 .form { padding: 16px; }
 .form label { display: block; font-size: 12px; color: var(--muted); margin-bottom: 6px; }
 .row { display: flex; gap: 8px; }
-input[type=text] { flex: 1; height: 32px; padding: 0 10px; background: var(--bg); border: 1px solid var(--border); border-radius: var(--radius); color: var(--text); }
-input[type=text]:focus { border-color: var(--accent); outline: none; }
+input[type=text], input[type=url], input[type=number] { flex: 1; height: 32px; padding: 0 10px; background: var(--bg); border: 1px solid var(--border); border-radius: var(--radius); color: var(--text); }
+input[type=text]:focus, input[type=url]:focus, input[type=number]:focus { border-color: var(--accent); outline: none; }
 .hint { font-size: 12px; color: var(--muted); margin: 8px 0 0; }
 .form-error { color: var(--danger); font-size: 13px; margin: 8px 0 0; }
 
@@ -167,3 +167,22 @@ input[type=text]:focus { border-color: var(--accent); outline: none; }
 .issue-loc { color: #9fb3c8; }
 .issue-rule { color: var(--muted); }
 .issue-rule::before { content: "· "; }
+
+/* Stress testing */
+.stress-options { align-items: center; flex-wrap: wrap; margin-top: 10px; }
+.stress-options label { display: inline-flex; align-items: center; gap: 8px; margin: 0; color: var(--muted); }
+.stress-options input[type=number] { flex: none; width: 80px; }
+.stress-metrics { display: grid; grid-template-columns: repeat(auto-fit, minmax(110px, 1fr)); gap: 1px; background: var(--border); border-bottom: 1px solid var(--border); }
+.stress-metrics > div { background: #0a0c10; padding: 10px 14px; display: flex; flex-direction: column; gap: 2px; }
+.metric-value { font-size: 18px; font-weight: 700; color: var(--text); }
+.metric-value.bad { color: var(--danger); }
+.metric-label { color: var(--muted); font-size: 11.5px; }
+.stress-charts { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 12px; padding: 12px 14px; }
+.stress-charts figure { margin: 0; }
+.stress-charts figcaption { color: var(--muted); font-size: 11.5px; margin-bottom: 6px; }
+.stress-chart { display: block; width: 100%; height: 90px; background: #11141a; border: 1px solid var(--border); border-radius: var(--radius); }
+.stress-chart polyline { fill: none; stroke: var(--accent); stroke-width: 1.5; vector-effect: non-scaling-stroke; }
+.stress-chart polyline.latency { stroke: var(--warn); }
+.console.done { --c-accent: var(--ok); }
+.console.stopped { --c-accent: var(--warn); }
+.btn[hidden] { display: none; }
