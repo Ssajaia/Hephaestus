@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"runtime"
+	"sort"
 	"strconv"
 	"strings"
 	"time"
@@ -391,4 +392,306 @@ func problemMessage(p *junitProblem) string {
 		msg = msg[:500] + "…"
 	}
 	return strings.ToValidUTF8(msg, "\uFFFD")
+}
+
+// ---- Lint commands ----
+
+// DetectLint inspects the project root and returns suggested lint commands,
+// most specific first. Commands use each linter's one-issue-per-line output
+// format where it has one, so ParseLintOutput can list the issues.
+func DetectLint(dir string) []Suggestion {
+	has := func(name string) bool {
+		_, err := os.Stat(filepath.Join(dir, name))
+		return err == nil
+	}
+	windows := runtime.GOOS == "windows"
+	var out []Suggestion
+	add := func(tool, cmd string) { out = append(out, Suggestion{Tool: tool, Command: cmd}) }
+
+	if has("go.mod") {
+		add("golangci-lint", "golangci-lint run")
+		add("go vet", "go vet ./...")
+	}
+
+	pkg := filepath.Join(dir, "package.json")
+	switch {
+	case hasScript(pkg, "scripts", "lint"):
+		switch {
+		case has("bun.lockb"), has("bun.lock"):
+			add("Bun", "bun run lint")
+		case has("pnpm-lock.yaml"):
+			add("pnpm", "pnpm run lint")
+		case has("yarn.lock"):
+			add("Yarn", "yarn run lint")
+		default:
+			add("npm", "npm run lint")
+		}
+	case globAny(dir, "eslint.config.*", ".eslintrc", ".eslintrc.*"):
+		add("ESLint", "npx eslint .")
+	}
+
+	if has("pyproject.toml") || has("setup.py") || has("setup.cfg") || has("requirements.txt") || has("ruff.toml") || has(".ruff.toml") {
+		add("Ruff", "ruff check . --output-format=concise")
+	}
+
+	if has("Cargo.toml") {
+		add("Clippy", "cargo clippy --message-format=short")
+	}
+
+	mvn, gradle := "mvn", "gradle"
+	switch {
+	case windows && has("mvnw.cmd"):
+		mvn = `.\mvnw.cmd`
+	case !windows && has("mvnw"):
+		mvn = "./mvnw"
+	}
+	switch {
+	case windows && has("gradlew.bat"):
+		gradle = `.\gradlew.bat`
+	case !windows && has("gradlew"):
+		gradle = "./gradlew"
+	}
+	if fileContains(dir, "maven-checkstyle-plugin", "pom.xml") {
+		add("Checkstyle", mvn+" -B checkstyle:check")
+	}
+	if fileContains(dir, "maven-pmd-plugin", "pom.xml") {
+		add("PMD", mvn+" -B pmd:check")
+	}
+	if fileContains(dir, "checkstyle", "build.gradle", "build.gradle.kts") || fileContains(dir, "pmd", "build.gradle", "build.gradle.kts") {
+		add("Gradle check", gradle+" check -x test --console=plain")
+	}
+
+	if globAny(dir, "*.sln", "*.csproj", "*.fsproj") {
+		add("dotnet format", "dotnet format --verify-no-changes")
+	}
+
+	if has("phpstan.neon") || has("phpstan.neon.dist") || has("phpstan.dist.neon") {
+		switch {
+		case windows && has(`vendor\bin\phpstan.bat`):
+			add("PHPStan", `vendor\bin\phpstan.bat analyse --error-format=raw --no-progress`)
+		case !windows && has("vendor/bin/phpstan"):
+			add("PHPStan", "vendor/bin/phpstan analyse --error-format=raw --no-progress")
+		default:
+			add("PHPStan", "phpstan analyse --error-format=raw --no-progress")
+		}
+	}
+
+	if has(".rubocop.yml") || has("Gemfile") {
+		cmd := "rubocop --format emacs"
+		if has("Gemfile") {
+			cmd = "bundle exec " + cmd
+		}
+		add("RuboCop", cmd)
+	}
+
+	// ShellCheck has no recursive mode and Heph uses no shell for globbing,
+	// so the scripts are listed explicitly.
+	if scripts := shellScripts(dir); len(scripts) > 0 {
+		add("ShellCheck", "shellcheck -f gcc "+JoinArgs(scripts))
+	}
+	return out
+}
+
+// maxShellScripts bounds the ShellCheck command length.
+const maxShellScripts = 50
+
+// shellScripts returns *.sh files in the root and scripts/, as relative paths
+// with forward slashes.
+func shellScripts(dir string) []string {
+	var out []string
+	for _, pattern := range []string{"*.sh", "scripts/*.sh"} {
+		matches, _ := filepath.Glob(filepath.Join(dir, filepath.FromSlash(pattern)))
+		for _, m := range matches {
+			if info, err := os.Lstat(m); err != nil || !info.Mode().IsRegular() {
+				continue
+			}
+			rel, err := filepath.Rel(dir, m)
+			if err != nil {
+				continue
+			}
+			out = append(out, filepath.ToSlash(rel))
+			if len(out) == maxShellScripts {
+				return out
+			}
+		}
+	}
+	return out
+}
+
+// ---- Lint output ----
+//
+// Linters print one issue per line in a few common shapes. ParseLintOutput
+// recognizes them and keeps only lines that point to files that exist in the
+// project, so ordinary log lines are not mistaken for issues.
+
+// maxIssuesListed bounds how many issues are stored per run.
+const maxIssuesListed = 1000
+
+var (
+	// path:line:col: [severity:] message   (go vet, golangci-lint, ruff,
+	// clippy --message-format=short, shellcheck -f gcc, rubocop emacs)
+	// path:line: message                   (phpstan raw)
+	gccIssue = regexp.MustCompile(`^(?:vet: )?((?:[A-Za-z]:)?[^:\s][^:]*):(\d+):(?:(\d+):)?\s*(.+)$`)
+	// path(line,col): severity CODE: message [project]   (MSBuild, dotnet format)
+	msbuildIssue = regexp.MustCompile(`^\s*((?:[A-Za-z]:)?[^(:]+)\((\d+)(?:,(\d+))?[^)]*\):\s*(error|warning|info)\s+([A-Za-z]+[0-9]+|[A-Z]+)?\s*:\s*(.+?)(?:\s+\[[^\]]+\])?$`)
+	// [ERROR] path:[line,col] message   (Maven Checkstyle, compiler)
+	mavenIssue = regexp.MustCompile(`^\[(ERROR|WARN|WARNING|INFO)\]\s+((?:[A-Za-z]:)?[^:\[]+):\[(\d+)(?:,(\d+))?\]\s*(.+)$`)
+	// ESLint "stylish":   "  12:5  error  Message text  rule-name"
+	stylishIssue = regexp.MustCompile(`^\s+(\d+):(\d+)\s+(error|warning)\s+(.+?)\s{2,}(\S+)\s*$`)
+
+	severityPrefix = regexp.MustCompile(`^(?i)(error|warning|warn|note|info|hint|[CWEFR])\s*:\s*(.*)$`)
+	ruleTrailing   = regexp.MustCompile(`^(.*?)\s*\(([\w./-]+)\)$`)                // "message (errcheck)"
+	ruleLeading    = regexp.MustCompile(`^([A-Z]+[0-9]+|SC[0-9]+)\s+(.*)$`)        // "E501 message"
+	ruleCop        = regexp.MustCompile(`^([A-Z][A-Za-z]+/[A-Za-z0-9]+):\s*(.*)$`) // "Style/Foo: message"
+	ruleCheckstyle = regexp.MustCompile(`^\(\w+\)\s+(\w+):\s*(.*)$`)               // "(javadoc) MissingJavadocType: message"
+	ruleBracket    = regexp.MustCompile(`^(.*?)\s*\[([\w.-]+(?:-[\w.-]+)*)\]$`)    // "message [SC2086]"
+	ansiEscape     = regexp.MustCompile(`\x1b\[[0-9;]*[A-Za-z]`)
+)
+
+// ParseLintOutput extracts issues from linter output. It returns nil when no
+// line could be matched to a file in the project.
+func ParseLintOutput(dir, output string) *database.LintSummary {
+	var sum database.LintSummary
+	seen := map[database.LintIssue]bool{}
+	stylishFile := ""
+
+	add := func(file string, line, col int, severity, rule, msg string) bool {
+		rel, ok := projectFile(dir, file)
+		if !ok {
+			return false
+		}
+		is := database.LintIssue{File: rel, Line: line, Column: col, Severity: severity, Rule: rule, Message: strings.TrimSpace(msg)}
+		if seen[is] || is.Message == "" {
+			return true
+		}
+		seen[is] = true
+		switch severity {
+		case database.SeverityError:
+			sum.Errors++
+		case database.SeverityInfo:
+			sum.Infos++
+		default:
+			sum.Warnings++
+		}
+		if len(sum.Issues) < maxIssuesListed {
+			sum.Issues = append(sum.Issues, is)
+		}
+		return true
+	}
+
+	for _, raw := range strings.Split(output, "\n") {
+		line := strings.TrimRight(ansiEscape.ReplaceAllString(raw, ""), "\r")
+		if strings.TrimSpace(line) == "" {
+			continue
+		}
+		if m := stylishIssue.FindStringSubmatch(line); m != nil && stylishFile != "" {
+			ln, _ := strconv.Atoi(m[1])
+			col, _ := strconv.Atoi(m[2])
+			add(stylishFile, ln, col, normalizeSeverity(m[3]), m[5], m[4])
+			continue
+		}
+		if m := mavenIssue.FindStringSubmatch(line); m != nil {
+			ln, _ := strconv.Atoi(m[3])
+			col, _ := strconv.Atoi(m[4])
+			msg, rule := splitRule(m[5])
+			if add(m[2], ln, col, normalizeSeverity(m[1]), rule, msg) {
+				continue
+			}
+		}
+		if m := msbuildIssue.FindStringSubmatch(line); m != nil {
+			ln, _ := strconv.Atoi(m[2])
+			col, _ := strconv.Atoi(m[3])
+			if add(m[1], ln, col, normalizeSeverity(m[4]), m[5], m[6]) {
+				continue
+			}
+		}
+		if m := gccIssue.FindStringSubmatch(line); m != nil {
+			ln, _ := strconv.Atoi(m[2])
+			col, _ := strconv.Atoi(m[3])
+			severity, rest := database.SeverityWarning, m[4]
+			if sm := severityPrefix.FindStringSubmatch(rest); sm != nil {
+				severity, rest = normalizeSeverity(sm[1]), sm[2]
+			}
+			msg, rule := splitRule(rest)
+			if add(m[1], ln, col, severity, rule, msg) {
+				continue
+			}
+		}
+		// A line that is just a file path starts an ESLint "stylish" block.
+		if _, ok := projectFile(dir, strings.TrimSpace(line)); ok && !strings.HasPrefix(line, " ") {
+			stylishFile = strings.TrimSpace(line)
+		}
+	}
+	if len(seen) == 0 {
+		return nil
+	}
+	sort.SliceStable(sum.Issues, func(i, j int) bool {
+		a, b := sum.Issues[i], sum.Issues[j]
+		if a.File != b.File {
+			return a.File < b.File
+		}
+		if a.Line != b.Line {
+			return a.Line < b.Line
+		}
+		return a.Column < b.Column
+	})
+	return &sum
+}
+
+// splitRule separates a rule identifier from a message, in the forms linters
+// commonly use. It returns the message and the rule ("" if none).
+func splitRule(s string) (string, string) {
+	s = strings.TrimSpace(strings.TrimPrefix(strings.TrimSpace(s), "[Correctable]"))
+	for _, re := range []*regexp.Regexp{ruleCop, ruleLeading, ruleCheckstyle} {
+		if m := re.FindStringSubmatch(s); m != nil {
+			return m[2], m[1]
+		}
+	}
+	for _, re := range []*regexp.Regexp{ruleTrailing, ruleBracket} {
+		if m := re.FindStringSubmatch(s); m != nil {
+			return m[1], m[2]
+		}
+	}
+	return s, ""
+}
+
+func normalizeSeverity(s string) string {
+	switch strings.ToLower(s) {
+	case "error", "e", "f": // RuboCop: E error, F fatal
+		return database.SeverityError
+	case "note", "info", "hint", "c", "r": // RuboCop: C convention, R refactor
+		return database.SeverityInfo
+	default:
+		return database.SeverityWarning
+	}
+}
+
+// projectFile resolves a path reported by a linter (absolute, or relative to
+// the project) and reports whether it is an existing file inside the
+// project. It returns the path relative to the project with forward slashes.
+func projectFile(dir, p string) (string, bool) {
+	p = strings.TrimSpace(p)
+	if p == "" || strings.Contains(p, "://") {
+		return "", false
+	}
+	abs := p
+	if !filepath.IsAbs(abs) {
+		abs = filepath.Join(dir, abs)
+	}
+	info, err := os.Stat(abs)
+	if err != nil || info.IsDir() {
+		return "", false
+	}
+	rel, err := filepath.Rel(dir, abs)
+	if err != nil || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
+		// The tool may print symlink-resolved paths; compare against the
+		// resolved project directory before rejecting.
+		if rd, err := filepath.EvalSymlinks(dir); err == nil {
+			if r2, err := filepath.Rel(rd, abs); err == nil && !strings.HasPrefix(r2, "..") {
+				return filepath.ToSlash(r2), true
+			}
+		}
+		return "", false
+	}
+	return filepath.ToSlash(rel), true
 }

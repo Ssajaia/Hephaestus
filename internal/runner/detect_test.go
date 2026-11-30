@@ -4,8 +4,11 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"strings"
 	"testing"
 	"time"
+
+	"github.com/ssajaia/hephaestus/internal/database"
 )
 
 func touch(t *testing.T, dir, name, content string) {
@@ -185,6 +188,154 @@ func TestReadReportsIgnoresUnchangedReports(t *testing.T) {
 
 func TestReadReportsNone(t *testing.T) {
 	if sum := ReadReports(t.TempDir(), ReportSnapshot{}); sum != nil {
+		t.Fatalf("got %+v", sum)
+	}
+}
+
+func TestDetectLint(t *testing.T) {
+	win := runtime.GOOS == "windows"
+	mvn, gradlew, phpstan := "./mvnw", "./gradlew", "vendor/bin/phpstan"
+	mvnwFile, gradlewFile, phpstanFile := "mvnw", "gradlew", "vendor/bin/phpstan"
+	if win {
+		mvn, gradlew, phpstan = `.\mvnw.cmd`, `.\gradlew.bat`, `vendor\bin\phpstan.bat`
+		mvnwFile, gradlewFile, phpstanFile = "mvnw.cmd", "gradlew.bat", `vendor\bin\phpstan.bat`
+	}
+	cases := []struct {
+		name  string
+		files map[string]string
+		want  []string
+	}{
+		{"go", map[string]string{"go.mod": ""}, []string{"golangci-lint run", "go vet ./..."}},
+		{"npm lint script", map[string]string{"package.json": `{"scripts":{"lint":"eslint ."}}`}, []string{"npm run lint"}},
+		{"pnpm lint script", map[string]string{"package.json": `{"scripts":{"lint":"eslint ."}}`, "pnpm-lock.yaml": ""}, []string{"pnpm run lint"}},
+		{"eslint config", map[string]string{"package.json": `{}`, "eslint.config.mjs": ""}, []string{"npx eslint ."}},
+		{"legacy eslintrc", map[string]string{".eslintrc.json": "{}"}, []string{"npx eslint ."}},
+		{"python", map[string]string{"pyproject.toml": ""}, []string{"ruff check . --output-format=concise"}},
+		{"rust", map[string]string{"Cargo.toml": ""}, []string{"cargo clippy --message-format=short"}},
+		{"maven checkstyle", map[string]string{"pom.xml": "<artifactId>maven-checkstyle-plugin</artifactId>"}, []string{"mvn -B checkstyle:check"}},
+		{"maven pmd wrapper", map[string]string{"pom.xml": "<artifactId>maven-pmd-plugin</artifactId>", mvnwFile: ""}, []string{mvn + " -B pmd:check"}},
+		{"maven without lint plugin", map[string]string{"pom.xml": "<project/>"}, nil},
+		{"gradle checkstyle", map[string]string{"build.gradle.kts": "plugins { checkstyle }", gradlewFile: ""}, []string{gradlew + " check -x test --console=plain"}},
+		{"dotnet", map[string]string{"App.csproj": ""}, []string{"dotnet format --verify-no-changes"}},
+		{"phpstan vendor", map[string]string{"phpstan.neon": "", phpstanFile: ""}, []string{phpstan + " analyse --error-format=raw --no-progress"}},
+		{"phpstan global", map[string]string{"phpstan.neon.dist": ""}, []string{"phpstan analyse --error-format=raw --no-progress"}},
+		{"rubocop bundler", map[string]string{"Gemfile": ""}, []string{"bundle exec rubocop --format emacs"}},
+		{"rubocop global", map[string]string{".rubocop.yml": ""}, []string{"rubocop --format emacs"}},
+		{"shellcheck", map[string]string{"install.sh": "", "scripts/deploy.sh": "", "notes.txt": ""}, []string{"shellcheck -f gcc install.sh scripts/deploy.sh"}},
+		{"nothing", map[string]string{"README.md": ""}, nil},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			dir := t.TempDir()
+			for n, content := range c.files {
+				touch(t, dir, n, content)
+			}
+			got := commands(DetectLint(dir))
+			if strings.Join(got, "\n") != strings.Join(c.want, "\n") {
+				t.Fatalf("got %q, want %q", got, c.want)
+			}
+		})
+	}
+}
+
+func TestParseLintOutputFormats(t *testing.T) {
+	dir := t.TempDir()
+	for _, f := range []string{"main.go", "app.py", "src/lib.rs", "src/index.js", "lib/x.rb", "run.sh", "src/A.java", "Program.cs", "src/Foo.php"} {
+		touch(t, dir, f, "x")
+	}
+	abs := func(rel string) string { return filepath.Join(dir, filepath.FromSlash(rel)) }
+
+	output := strings.Join([]string{
+		"# example.com/calc", // go vet header: ignored
+		"vet: ./main.go:4:2: fmt.Printf format %d has arg x of wrong type", // go vet
+		"main.go:7:9: Error return value is not checked (errcheck)",        // golangci-lint
+		"\tfmt.Println(x)", // source excerpt: ignored
+		"app.py:1:8: F401 [*] `os` imported but unused",                                                     // ruff concise
+		"src/lib.rs:2:9: warning: unused variable: `y`",                                                     // clippy short
+		"warning: `calc` (lib) generated 1 warning",                                                         // no file: ignored
+		abs("lib/x.rb") + ":1:1: C: [Correctable] Style/FrozenStringLiteralComment: Missing magic comment.", // rubocop emacs
+		"run.sh:3:6: note: Double quote to prevent globbing. [SC2086]",                                      // shellcheck gcc
+		"[WARN] " + abs("src/A.java") + ":[3,1] (javadoc) MissingJavadocType: Missing a Javadoc comment.",   // checkstyle
+		abs("Program.cs") + "(10,5): warning IDE0055: Fix formatting [" + abs("App.csproj") + "]",           // dotnet format
+		abs("src/Foo.php") + ":12:Call to an undefined method Foo::bar().",                                  // phpstan raw
+		"",
+		abs("src/index.js"), // eslint stylish
+		"  3:7   error    'unused' is assigned a value but never used  no-unused-vars",
+		"  9:1   warning  Unexpected console statement                no-console",
+		"",
+		"✖ 2 problems (1 error, 1 warning)",
+		"[INFO] Tests run: 3, Failures: 0", // not an issue
+		"missing.go:1:1: file that does not exist",                                      // not in project: ignored
+		"\x1b[1mmain.go:20:1: \x1b[31mexported function Foo should have comment\x1b[0m", // ANSI colors
+	}, "\n")
+
+	sum := ParseLintOutput(dir, output)
+	if sum == nil {
+		t.Fatal("no issues parsed")
+	}
+	type key struct {
+		file string
+		line int
+	}
+	got := map[key]database.LintIssue{}
+	for _, is := range sum.Issues {
+		got[key{is.File, is.Line}] = is
+	}
+	want := []database.LintIssue{
+		{File: "main.go", Line: 4, Column: 2, Severity: "warning", Message: "fmt.Printf format %d has arg x of wrong type"},
+		{File: "main.go", Line: 7, Column: 9, Severity: "warning", Rule: "errcheck", Message: "Error return value is not checked"},
+		{File: "main.go", Line: 20, Column: 1, Severity: "warning", Message: "exported function Foo should have comment"},
+		{File: "app.py", Line: 1, Column: 8, Severity: "warning", Rule: "F401", Message: "[*] `os` imported but unused"},
+		{File: "src/lib.rs", Line: 2, Column: 9, Severity: "warning", Message: "unused variable: `y`"},
+		{File: "lib/x.rb", Line: 1, Column: 1, Severity: "info", Rule: "Style/FrozenStringLiteralComment", Message: "Missing magic comment."},
+		{File: "run.sh", Line: 3, Column: 6, Severity: "info", Rule: "SC2086", Message: "Double quote to prevent globbing."},
+		{File: "src/A.java", Line: 3, Column: 1, Severity: "warning", Rule: "MissingJavadocType", Message: "Missing a Javadoc comment."},
+		{File: "Program.cs", Line: 10, Column: 5, Severity: "warning", Rule: "IDE0055", Message: "Fix formatting"},
+		{File: "src/Foo.php", Line: 12, Severity: "warning", Message: "Call to an undefined method Foo::bar()."},
+		{File: "src/index.js", Line: 3, Column: 7, Severity: "error", Rule: "no-unused-vars", Message: "'unused' is assigned a value but never used"},
+		{File: "src/index.js", Line: 9, Column: 1, Severity: "warning", Rule: "no-console", Message: "Unexpected console statement"},
+	}
+	for _, w := range want {
+		g, ok := got[key{w.File, w.Line}]
+		if !ok {
+			t.Errorf("missing issue %s:%d", w.File, w.Line)
+			continue
+		}
+		if g != w {
+			t.Errorf("issue %s:%d\n got  %+v\n want %+v", w.File, w.Line, g, w)
+		}
+	}
+	if len(sum.Issues) != len(want) {
+		t.Errorf("parsed %d issues, want %d: %+v", len(sum.Issues), len(want), sum.Issues)
+	}
+	if sum.Errors != 1 || sum.Infos != 2 || sum.Warnings != len(want)-3 {
+		t.Errorf("counts = %d errors, %d warnings, %d infos", sum.Errors, sum.Warnings, sum.Infos)
+	}
+	// Sorted by file, then line.
+	for i := 1; i < len(sum.Issues); i++ {
+		a, b := sum.Issues[i-1], sum.Issues[i]
+		if a.File > b.File || (a.File == b.File && a.Line > b.Line) {
+			t.Fatalf("not sorted: %+v before %+v", a, b)
+		}
+	}
+}
+
+func TestParseLintOutputNoIssues(t *testing.T) {
+	dir := t.TempDir()
+	touch(t, dir, "main.go", "x")
+	for _, out := range []string{"", "All checks passed!", "0 issues.", "[INFO] BUILD SUCCESS"} {
+		if sum := ParseLintOutput(dir, out); sum != nil {
+			t.Errorf("ParseLintOutput(%q) = %+v, want nil", out, sum)
+		}
+	}
+}
+
+func TestParseLintOutputDeduplicates(t *testing.T) {
+	dir := t.TempDir()
+	touch(t, dir, "main.go", "x")
+	line := "main.go:1:1: same problem"
+	sum := ParseLintOutput(dir, line+"\n"+line)
+	if sum == nil || len(sum.Issues) != 1 || sum.Warnings != 1 {
 		t.Fatalf("got %+v", sum)
 	}
 }
