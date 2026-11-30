@@ -39,6 +39,7 @@ Open http://127.0.0.1:8080, add a project directory, and click **Run tests**.
 - **Test runs** — run a project's tests with one click and see the result in a terminal-style console: status, exit code, duration, stdout and stderr.
 - **Build tool detection** — Heph suggests the test command from the project's build files (Maven, Gradle, Go, Cargo, npm, pytest and more), so most projects need no configuration.
 - **Test summaries** — for Maven and Gradle, every test is listed as passed, failed or skipped, read from the JUnit XML reports they write.
+- **Code quality** — run the project's linter (golangci-lint, ESLint, Ruff, Clippy, Checkstyle, PHPStan, RuboCop, ShellCheck, ...) with one click and see every issue with its file, line, severity and rule.
 
 ## Requirements
 
@@ -94,7 +95,8 @@ Flags override environment variables. The user config dir is `~/.config` on Linu
 2. The project appears on the dashboard and project list; click it for details.
 3. The **Languages** section fills in automatically. Use **Rescan** after changing the project.
 4. In **Tests**, click **Run tests**. If Heph detected a build tool, leaving the command field empty uses the detected command; otherwise type the command, e.g. `go test ./...`. The page shows the result when the command finishes.
-5. **Remove registration** on the details page deletes the record from Heph only. The directory is never modified.
+5. In **Code quality**, click **Run checks** to run the detected linter (or type your own command). Issues are listed by file and line above the raw output.
+6. **Remove registration** on the details page deletes the record from Heph only. The directory is never modified.
 
 ### Language detection
 
@@ -131,6 +133,26 @@ Commands run in the project directory **without a shell**: pipes, `&&`, redirect
 
 After a run, Heph reads JUnit XML reports created or changed by that run from `target/surefire-reports/` and `build/test-results/*/` (root and first-level modules) to list every test.
 
+### Lint command detection
+
+Like tests, Heph checks the project root and suggests the project's own linters. Each linter must be installed. Commands use the linter's one-issue-per-line format, so Heph can list the issues without writing report files into the project.
+
+| Found in project root | Suggested command |
+|---|---|
+| `go.mod` | `golangci-lint run`, and `go vet ./...` |
+| `package.json` with a `lint` script | `npm run lint` (or `yarn` / `pnpm` / `bun run lint` by lockfile) |
+| ESLint config (`eslint.config.*`, `.eslintrc*`) | `npx eslint .` |
+| Python project (`pyproject.toml`, `setup.py`, `setup.cfg`, `requirements.txt`, `ruff.toml`) | `ruff check . --output-format=concise` |
+| `Cargo.toml` | `cargo clippy --message-format=short` |
+| `pom.xml` with Checkstyle / PMD plugin | `mvn -B checkstyle:check` / `mvn -B pmd:check` (wrapper preferred) |
+| `build.gradle(.kts)` using Checkstyle or PMD | `gradle check -x test --console=plain` (wrapper preferred) |
+| `*.sln`, `*.csproj`, `*.fsproj` | `dotnet format --verify-no-changes` |
+| `phpstan.neon(.dist)` | `vendor/bin/phpstan analyse --error-format=raw --no-progress` |
+| `.rubocop.yml` or `Gemfile` | `rubocop --format emacs` (with `bundle exec` when a `Gemfile` exists) |
+| `*.sh` in the root or `scripts/` | `shellcheck -f gcc <scripts>` |
+
+Recognized output shapes: `file:line:col: message` (go vet, golangci-lint, Ruff, Clippy, ShellCheck, RuboCop, PHPStan), ESLint's default "stylish" output, MSBuild `file(line,col): warning CODE: message` (dotnet), and Maven `[WARN] file:[line,col] message` (Checkstyle). Only lines pointing to files that exist in the project are counted as issues. Other linters still work; their output appears in the console without the issue list.
+
 ## REST API
 
 | Method | Path | Description |
@@ -142,9 +164,12 @@ After a run, Heph reads JUnit XML reports created or changed by that run from `t
 | DELETE | `/api/projects/{id}` | Remove registration → 204 / 404 |
 | GET | `/api/projects/{id}/languages` | Language statistics and analysis status |
 | POST | `/api/projects/{id}/languages/scan` | Start a rescan in the background → 202 |
-| PUT | `/api/projects/{id}/test-command` | Save the test command `{"command": "go test ./..."}`; empty clears it |
-| POST | `/api/projects/{id}/test-runs` | Run tests and respond when finished → 200 with the result / 400 / 409 |
-| GET | `/api/projects/{id}/test-runs/latest` | Most recent test run → 200 / 404 |
+| PUT | `/api/projects/{id}/commands/{kind}` | Save the command for `test` or `lint`; empty clears it |
+| POST | `/api/projects/{id}/runs/{kind}` | Run `test` or `lint` and respond when finished → 200 / 400 / 404 / 409 |
+| GET | `/api/projects/{id}/runs/{kind}/latest` | Most recent run of that kind → 200 / 404 |
+| PUT | `/api/projects/{id}/test-command` | Same as `commands/test` (kept for compatibility) |
+| POST | `/api/projects/{id}/test-runs` | Same as `runs/test` |
+| GET | `/api/projects/{id}/test-runs/latest` | Same as `runs/test/latest` |
 
 Errors are returned as `{"error": "message"}`.
 
@@ -164,7 +189,7 @@ internal/config      flags + environment
 internal/database    SQLite open, migrations (PRAGMA user_version), queries
 internal/projects    path validation and registration service
 internal/languages   language definitions, directory scanner, background analyzer
-internal/runner      command execution, test command detection, test report parsing
+internal/runner      command execution, test and lint detection, report and lint output parsing
 internal/server      routing, middleware, API and page handlers
 web/                 embedded templates/ and static/
 ```
@@ -180,6 +205,8 @@ web/                 embedded templates/ and static/
 | CTest reports no tests | The project must be configured and built in `build/` first, e.g. `cmake -B build && cmake --build build`. |
 | Command with `&&`, `\|` or `VAR=value` doesn't work | Commands run without a shell. Call a shell explicitly: `sh -c "npm ci && npm test"` or `cmd /c "npm ci && npm test"`. |
 | Windows: `python3` not found | Heph suggests `python` on Windows. If you saved `python3`, clear the field or change it. |
+| Code quality shows output but no issue list | The linter's output format isn't recognized, or it reported paths outside the project. Use the suggested command (it selects a supported format). |
+| `golangci-lint` not found | Install it, or use the **go vet** chip, which needs only Go. |
 | Run stops after 10 minutes with TIMED OUT | Runs are limited to 10 minutes. Run a smaller test selection. |
 | Project shows a **missing** badge | The registered directory was moved, renamed or deleted. Remove the registration and add the new path. |
 
@@ -188,7 +215,7 @@ web/                 embedded templates/ and static/
 Planned, roughly in order:
 
 - Test status on the dashboard and project list, with a run history per project
-- Lint and build actions next to tests, using the same console
+- Build action next to tests and lint, using the same console
 - Structured results for Go (`go test -json`), like the Maven/Gradle test list
 
 ## Security notes
