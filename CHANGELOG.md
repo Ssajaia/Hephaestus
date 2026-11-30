@@ -7,26 +7,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
-### Added
-
-- Code quality panel on the project page: run the project's linter with one
-  click and see every issue with file, line, column, severity and rule above
-  the raw output. Results are stored like test runs (last 20 per project).
-- Lint command detection from project root files: golangci-lint and go vet,
-  ESLint or the `lint` script (npm/Yarn/pnpm/Bun), Ruff, Clippy, Checkstyle
-  and PMD (Maven/Gradle), dotnet format, PHPStan, RuboCop and ShellCheck.
-- Lint output parsing for `file:line:col` output, ESLint "stylish", MSBuild
-  and Maven formats. Only files that exist in the project count as issues;
-  no report files are written into the project.
-- Generic run API: `PUT /api/projects/{id}/commands/{kind}`,
-  `POST /api/projects/{id}/runs/{kind}` and
-  `GET /api/projects/{id}/runs/{kind}/latest` for `test` and `lint`.
-
-### Changed
-
-- The test and code quality panels share one implementation. The v0.2.0
-  test endpoints still work.
-
 ## [0.2.0] - 2026-11-29
 
 ### Added

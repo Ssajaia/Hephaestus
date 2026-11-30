@@ -77,6 +77,11 @@ var migrations = []string{
 	`ALTER TABLE command_runs ADD COLUMN summary TEXT NOT NULL DEFAULT '';`,
 	`ALTER TABLE projects ADD COLUMN lint_command TEXT NOT NULL DEFAULT '';`,
 	`ALTER TABLE command_runs ADD COLUMN lint_summary TEXT NOT NULL DEFAULT '';`,
+	`CREATE TABLE stress_runs (
+		id         INTEGER PRIMARY KEY AUTOINCREMENT,
+		project_id INTEGER NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+		result     TEXT    NOT NULL
+	);`,
 }
 
 // Open opens (creating if necessary) the database at path and applies migrations.
