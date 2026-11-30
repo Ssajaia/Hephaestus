@@ -42,6 +42,10 @@ func TestHelperProcess(t *testing.T) {
 		os.WriteFile("target/surefire-reports/TEST-x.xml", []byte(`<testsuite><testcase classname="X" name="ok"/><testcase classname="X" name="bad"><failure message="nope"/></testcase></testsuite>`), 0o644)
 		fmt.Println("[ERROR] Tests run: 2, Failures: 1")
 		os.Exit(1)
+	case "lint": // behaves like go vet: issues on stderr, exit 1
+		fmt.Fprintln(os.Stderr, "# example")
+		fmt.Fprintln(os.Stderr, "./main.go:3:2: unreachable code")
+		os.Exit(1)
 	case "sleep":
 		time.Sleep(time.Minute)
 		os.Exit(0)

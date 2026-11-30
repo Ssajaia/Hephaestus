@@ -84,15 +84,15 @@ func TestServiceRejectsConcurrentRun(t *testing.T) {
 	if _, err := s.SetTestCommand(ctx, p.ID, JoinArgs(helper(t, "pass"))); err != nil {
 		t.Fatal(err)
 	}
-	s.running[p.ID] = true // simulate a run in progress
+	s.running[runKey{database.RunKindTest, p.ID}] = true // simulate a run in progress
 	if _, err := s.RunTests(ctx, p.ID, p.Path); !errors.Is(err, ErrBusy) {
 		t.Fatalf("err = %v, want ErrBusy", err)
 	}
-	delete(s.running, p.ID)
+	delete(s.running, runKey{database.RunKindTest, p.ID})
 	if _, err := s.RunTests(ctx, p.ID, p.Path); err != nil {
 		t.Fatal(err)
 	}
-	if s.Running(p.ID) {
+	if s.Running(database.RunKindTest, p.ID) {
 		t.Fatal("still marked running")
 	}
 }
@@ -136,5 +136,53 @@ func TestServiceUsesDetectedCommandAndReadsReports(t *testing.T) {
 	}
 	if run.Summary != nil {
 		t.Fatalf("stale report reused: %+v", run.Summary)
+	}
+}
+
+func TestServiceLintRun(t *testing.T) {
+	s, _, p := newService(t)
+	ctx := context.Background()
+	touch(t, p.Path, "main.go", "package main")
+
+	if _, err := s.SetCommand(ctx, "bogus", p.ID, "x"); !errors.Is(err, ErrUnknownKind) {
+		t.Fatalf("unknown kind err = %v", err)
+	}
+	if _, err := s.SetCommand(ctx, database.RunKindLint, p.ID, JoinArgs(helper(t, "lint"))); err != nil {
+		t.Fatal(err)
+	}
+	// Lint and test commands are stored separately.
+	if cmd, _ := s.TestCommand(ctx, p.ID); cmd != "" {
+		t.Fatalf("test command changed: %q", cmd)
+	}
+
+	run, err := s.Run(ctx, database.RunKindLint, p.ID, p.Path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if run.Kind != database.RunKindLint || run.Status != StatusFailed || run.Summary != nil {
+		t.Fatalf("run = %+v", run)
+	}
+	if run.Lint == nil || len(run.Lint.Issues) != 1 || run.Lint.Issues[0].File != "main.go" || run.Lint.Issues[0].Line != 3 {
+		t.Fatalf("lint = %+v", run.Lint)
+	}
+	latest, found, err := s.Latest(ctx, database.RunKindLint, p.ID)
+	if err != nil || !found || latest.Lint == nil || latest.Lint.Issues[0].Message != "unreachable code" {
+		t.Fatalf("latest = %+v, %v, %v", latest, found, err)
+	}
+	if _, found, _ := s.Latest(ctx, database.RunKindTest, p.ID); found {
+		t.Fatal("lint run listed as test run")
+	}
+
+	// With no stored command, the detected linter is used.
+	if _, err := s.SetCommand(ctx, database.RunKindLint, p.ID, ""); err != nil {
+		t.Fatal(err)
+	}
+	touch(t, p.Path, "go.mod", "module x\n\ngo 1.24\n")
+	run, err = s.Run(ctx, database.RunKindLint, p.ID, p.Path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if run.Command != "golangci-lint run" {
+		t.Fatalf("command = %q, want detected golangci-lint", run.Command)
 	}
 }
