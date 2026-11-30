@@ -18,6 +18,7 @@ import (
 	"github.com/ssajaia/hephaestus/internal/languages"
 	"github.com/ssajaia/hephaestus/internal/projects"
 	"github.com/ssajaia/hephaestus/internal/runner"
+	"github.com/ssajaia/hephaestus/internal/stress"
 	"github.com/ssajaia/hephaestus/web"
 )
 
@@ -26,6 +27,7 @@ type Server struct {
 	projects *projects.Service
 	analyzer *languages.Analyzer
 	runner   *runner.Service
+	stress   *stress.Manager
 	pages    map[string]*template.Template
 	log      *slog.Logger
 	loopback bool
@@ -34,12 +36,12 @@ type Server struct {
 
 // New builds a Server. loopbackOnly enables Host-header checks that protect a
 // locally bound instance against DNS-rebinding attacks.
-func New(svc *projects.Service, analyzer *languages.Analyzer, runs *runner.Service, log *slog.Logger, loopbackOnly bool) (*Server, error) {
+func New(svc *projects.Service, analyzer *languages.Analyzer, runs *runner.Service, load *stress.Manager, log *slog.Logger, loopbackOnly bool) (*Server, error) {
 	pages, err := parseTemplates()
 	if err != nil {
 		return nil, err
 	}
-	s := &Server{projects: svc, analyzer: analyzer, runner: runs, pages: pages, log: log, loopback: loopbackOnly}
+	s := &Server{projects: svc, analyzer: analyzer, runner: runs, stress: load, pages: pages, log: log, loopback: loopbackOnly}
 	s.handler = s.routes()
 	return s, nil
 }
@@ -70,6 +72,9 @@ func (s *Server) routes() http.Handler {
 	mux.HandleFunc("PUT /api/projects/{id}/commands/{kind}", s.handleSetCommand)
 	mux.HandleFunc("POST /api/projects/{id}/runs/{kind}", s.handleRun)
 	mux.HandleFunc("GET /api/projects/{id}/runs/{kind}/latest", s.handleLatestRun)
+	mux.HandleFunc("GET /api/projects/{id}/stress", s.handleStressStatus)
+	mux.HandleFunc("POST /api/projects/{id}/stress", s.handleStartStress)
+	mux.HandleFunc("POST /api/projects/{id}/stress/stop", s.handleStopStress)
 	// Test-specific paths from v0.2.0, kept for compatibility.
 	mux.HandleFunc("PUT /api/projects/{id}/test-command", withKind(database.RunKindTest, s.handleSetCommand))
 	mux.HandleFunc("POST /api/projects/{id}/test-runs", withKind(database.RunKindTest, s.handleRun))

@@ -235,11 +235,18 @@ func (s *Server) handleProjectPage(w http.ResponseWriter, r *http.Request) {
 		s.renderError(w, http.StatusInternalServerError, "Could not load run results.")
 		return
 	}
+	stressPanel, err := s.loadStress(r, id)
+	if err != nil {
+		s.log.Error("load stress test", "err", err)
+		s.renderError(w, http.StatusInternalServerError, "Could not load stress test results.")
+		return
+	}
 	data := struct {
 		projectView
 		Languages languageView
 		Panels    []runPanelView
-	}{view(p), buildLanguageView(a, found), runPanels}
+		Stress    stressView
+	}{view(p), buildLanguageView(a, found), runPanels, stressPanel}
 	s.render(w, http.StatusOK, "project", pageData{Title: p.Name, Active: "projects", Data: data})
 }
 

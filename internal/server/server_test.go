@@ -17,6 +17,7 @@ import (
 	"github.com/ssajaia/hephaestus/internal/languages"
 	"github.com/ssajaia/hephaestus/internal/projects"
 	"github.com/ssajaia/hephaestus/internal/runner"
+	"github.com/ssajaia/hephaestus/internal/stress"
 )
 
 func newTestServer(t *testing.T) *Server {
@@ -29,7 +30,9 @@ func newTestServer(t *testing.T) *Server {
 	log := slog.New(slog.NewTextHandler(io.Discard, nil))
 	analyzer := languages.NewAnalyzer(db, log)
 	t.Cleanup(analyzer.Close) // runs before db.Close
-	s, err := New(projects.NewService(db), analyzer, runner.NewService(db, 30*time.Second), log, true)
+	load := stress.NewManager(db, log)
+	t.Cleanup(load.Close)
+	s, err := New(projects.NewService(db), analyzer, runner.NewService(db, 30*time.Second), load, log, true)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -473,5 +476,67 @@ func TestLintPanelFlow(t *testing.T) {
 		if !strings.Contains(page, want) {
 			t.Errorf("page missing %q", want)
 		}
+	}
+}
+
+func TestStressFlow(t *testing.T) {
+	s := newTestServer(t)
+	dir, _ := filepath.EvalSymlinks(t.TempDir())
+	rec := do(t, s, "POST", "/api/projects", jsonPath(dir))
+	var p projects.Project
+	if err := json.Unmarshal(rec.Body.Bytes(), &p); err != nil {
+		t.Fatal(err)
+	}
+	base := fmt.Sprintf("/api/projects/%d/stress", p.ID)
+
+	if rec := do(t, s, "GET", base, ""); rec.Code != http.StatusNotFound {
+		t.Fatalf("status before any test: %d", rec.Code)
+	}
+	if rec := do(t, s, "POST", base, `{"url":"https://example.com/"}`); rec.Code != http.StatusBadRequest {
+		t.Fatalf("public target: %d %s", rec.Code, rec.Body)
+	}
+	if rec := do(t, s, "POST", base, `{"url":"http://localhost/","vus":500}`); rec.Code != http.StatusBadRequest {
+		t.Fatalf("too many VUs: %d", rec.Code)
+	}
+	if rec := do(t, s, "POST", base+"/stop", ""); rec.Code != http.StatusConflict {
+		t.Fatalf("stop without test: %d", rec.Code)
+	}
+
+	target := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {}))
+	defer target.Close()
+	body := fmt.Sprintf(`{"url":%q,"vus":2,"durationS":5}`, target.URL)
+	if rec := do(t, s, "POST", base, body); rec.Code != http.StatusAccepted {
+		t.Fatalf("start: %d %s", rec.Code, rec.Body)
+	}
+	if rec := do(t, s, "POST", base, body); rec.Code != http.StatusConflict {
+		t.Fatalf("second start: %d", rec.Code)
+	}
+	if rec := do(t, s, "GET", "/projects/"+fmt.Sprint(p.ID), ""); rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), `id="stress-panel"`) {
+		t.Fatalf("project page: %d", rec.Code)
+	}
+	time.Sleep(200 * time.Millisecond)
+	if rec := do(t, s, "POST", base+"/stop", ""); rec.Code != http.StatusNoContent {
+		t.Fatalf("stop: %d %s", rec.Code, rec.Body)
+	}
+	deadline := time.Now().Add(5 * time.Second)
+	for {
+		rec := do(t, s, "GET", base, "")
+		var run struct {
+			Status   string `json:"status"`
+			Requests int64  `json:"requests"`
+		}
+		if err := json.Unmarshal(rec.Body.Bytes(), &run); err != nil {
+			t.Fatal(err)
+		}
+		if run.Status == database.StressStopped {
+			if run.Requests == 0 {
+				t.Fatal("no requests recorded")
+			}
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("status = %q after stop", run.Status)
+		}
+		time.Sleep(50 * time.Millisecond)
 	}
 }

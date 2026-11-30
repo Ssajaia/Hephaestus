@@ -17,6 +17,7 @@ import (
 	"github.com/ssajaia/hephaestus/internal/projects"
 	"github.com/ssajaia/hephaestus/internal/runner"
 	"github.com/ssajaia/hephaestus/internal/server"
+	"github.com/ssajaia/hephaestus/internal/stress"
 )
 
 func main() {
@@ -53,7 +54,10 @@ func run() error {
 		return err
 	}
 
-	srv, err := server.New(projects.NewService(db), analyzer, runner.NewService(db, 0), log, cfg.IsLoopback())
+	load := stress.NewManager(db, log)
+	defer load.Close() // runs before db.Close: saves a running test as stopped
+
+	srv, err := server.New(projects.NewService(db), analyzer, runner.NewService(db, 0), load, log, cfg.IsLoopback())
 	if err != nil {
 		return err
 	}
