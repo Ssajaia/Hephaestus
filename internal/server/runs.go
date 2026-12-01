@@ -32,6 +32,11 @@ var panels = []panelInfo{
 		PassLabel: "NO ISSUES", FailLabel: "ISSUES FOUND", EmptyTitle: "No checks run yet",
 		Examples: []string{"golangci-lint run", "npx eslint .", "ruff check ."},
 	},
+	{
+		Kind: database.RunKindSecurity, Title: "Security", CommandLabel: "Scan command", RunLabel: "Run scan",
+		PassLabel: "NO FINDINGS", FailLabel: "FINDINGS", EmptyTitle: "No scans run yet",
+		Examples: []string{"trivy fs --scanners vuln,secret --exit-code 1 --format json --quiet .", "govulncheck ./...", "npm audit"},
+	},
 }
 
 // runPanelView is the presentation model of one run panel.

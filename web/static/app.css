@@ -186,3 +186,12 @@ input[type=text]:focus, input[type=url]:focus, input[type=number]:focus { border
 .console.done { --c-accent: var(--ok); }
 .console.stopped { --c-accent: var(--warn); }
 .btn[hidden] { display: none; }
+
+/* Security findings */
+.sev-critical { color: #ff4d6d; font-weight: 700; }
+.sev-badge { display: inline-block; min-width: 64px; padding: 0 6px; border-radius: 3px; font-size: 11px; font-weight: 700; text-transform: uppercase; text-align: center; border: 1px solid currentColor; }
+.sev-badge.sev-critical { color: #ff4d6d; }
+.sev-badge.sev-high { color: var(--danger); }
+.sev-badge.sev-medium { color: var(--warn); }
+.sev-badge.sev-low, .sev-badge.sev-unknown { color: var(--muted); }
+.console-issues a { color: var(--accent); }

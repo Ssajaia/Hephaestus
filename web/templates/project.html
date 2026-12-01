@@ -174,6 +174,22 @@
         {{if gt (add .Errors .Warnings .Infos) (len .Issues)}}<li class="muted">… and {{sub (add .Errors .Warnings .Infos) (len .Issues)}} more</li>{{end}}
       </ul>
       {{end}}
+      {{with .Security}}
+      <div class="console-summary">
+        {{if .Critical}}<span class="sev-critical">{{.Critical}} critical</span>{{end}}
+        {{if .High}}<span class="bad">{{.High}} high</span>{{end}}
+        {{if .Medium}}<span class="warn">{{.Medium}} medium</span>{{end}}
+        {{if .Low}}<span class="muted">{{.Low}} low</span>{{end}}
+        {{if .Unknown}}<span class="muted">{{.Unknown}} unknown</span>{{end}}
+        {{if not .Total}}<span class="ok">No vulnerabilities or secrets found</span>{{end}}
+      </div>
+      {{if .Findings}}
+      <ul class="console-issues">
+        {{range .Findings}}<li class="sev-row"><span class="sev-badge sev-{{.Severity}}">{{.Severity}}</span> {{if eq .Kind "secret"}}<span class="issue-loc">{{.Target}}{{if .Line}}:{{.Line}}{{end}}</span> <span class="issue-msg">Secret: {{.Title}}</span> <span class="issue-rule">{{.ID}}</span>{{else}}<span class="issue-loc">{{.Package}} {{.Installed}}</span> <span class="issue-msg">{{if .URL}}<a href="{{.URL}}" target="_blank" rel="noopener noreferrer">{{.ID}}</a>{{else}}{{.ID}}{{end}}{{if .Title}} — {{.Title}}{{end}}</span> <span class="issue-rule">{{if .Fixed}}fixed in {{.Fixed}}{{else}}no fix yet{{end}} · {{.Target}}</span>{{end}}</li>{{end}}
+        {{if gt .Total (len .Findings)}}<li class="muted">… and {{sub .Total (len .Findings)}} more</li>{{end}}
+      </ul>
+      {{end}}
+      {{end}}
       <pre class="console-body"><span class="console-prompt">$</span> {{.Command}}
 {{if .Stdout}}{{.Stdout}}{{end}}{{if and (not .Stdout) (not .Stderr) (not .Error)}}<span class="console-dim">(no output)</span>{{end}}</pre>
       {{if .Stderr}}
