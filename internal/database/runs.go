@@ -11,15 +11,17 @@ import (
 
 // Run kinds. Each kind has its own stored command and run history.
 const (
-	RunKindTest = "test"
-	RunKindLint = "lint"
+	RunKindTest     = "test"
+	RunKindLint     = "lint"
+	RunKindSecurity = "security"
 )
 
 // commandColumns maps a run kind to the projects column holding its command.
 // Only these fixed names are ever interpolated into SQL.
 var commandColumns = map[string]string{
-	RunKindTest: "test_command",
-	RunKindLint: "lint_command",
+	RunKindTest:     "test_command",
+	RunKindLint:     "lint_command",
+	RunKindSecurity: "security_command",
 }
 
 // ValidRunKind reports whether kind is a known run kind.
@@ -33,20 +35,21 @@ const keepRunsPerKind = 20
 
 // CommandRun is a stored, completed command execution.
 type CommandRun struct {
-	ID         int64        `json:"id"`
-	ProjectID  int64        `json:"projectId"`
-	Kind       string       `json:"kind"`
-	Command    string       `json:"command"`
-	Status     string       `json:"status"`
-	ExitCode   int          `json:"exitCode"`
-	DurationMS int64        `json:"durationMs"`
-	Stdout     string       `json:"stdout"`
-	Stderr     string       `json:"stderr"`
-	Truncated  bool         `json:"truncated"`
-	Error      string       `json:"error,omitempty"`
-	StartedAt  time.Time    `json:"startedAt"`
-	Summary    *TestSummary `json:"summary"` // tests: nil if no reports were found
-	Lint       *LintSummary `json:"lint"`    // lint: nil if no issues could be parsed
+	ID         int64            `json:"id"`
+	ProjectID  int64            `json:"projectId"`
+	Kind       string           `json:"kind"`
+	Command    string           `json:"command"`
+	Status     string           `json:"status"`
+	ExitCode   int              `json:"exitCode"`
+	DurationMS int64            `json:"durationMs"`
+	Stdout     string           `json:"stdout"`
+	Stderr     string           `json:"stderr"`
+	Truncated  bool             `json:"truncated"`
+	Error      string           `json:"error,omitempty"`
+	StartedAt  time.Time        `json:"startedAt"`
+	Summary    *TestSummary     `json:"summary"`  // tests: nil if no reports were found
+	Lint       *LintSummary     `json:"lint"`     // lint: nil if no issues could be parsed
+	Security   *SecuritySummary `json:"security"` // security: nil if no report could be parsed
 }
 
 // Command returns the configured command of a kind for a project ("" if unset).
@@ -109,11 +112,15 @@ func (db *DB) InsertRun(ctx context.Context, r CommandRun) (CommandRun, error) {
 	if err != nil {
 		return CommandRun{}, err
 	}
+	security, err := encodeJSON(r.Security)
+	if err != nil {
+		return CommandRun{}, err
+	}
 	res, err := tx.ExecContext(ctx, `
-		INSERT INTO command_runs (project_id, kind, command, status, exit_code, duration_ms, stdout, stderr, truncated, error, started_at, summary, lint_summary)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		INSERT INTO command_runs (project_id, kind, command, status, exit_code, duration_ms, stdout, stderr, truncated, error, started_at, summary, lint_summary, security_summary)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 		r.ProjectID, r.Kind, r.Command, r.Status, r.ExitCode, r.DurationMS, r.Stdout, r.Stderr, r.Truncated, r.Error,
-		r.StartedAt.UTC().Format(timeLayout), summary, lint)
+		r.StartedAt.UTC().Format(timeLayout), summary, lint, security)
 	if err != nil {
 		return CommandRun{}, fmt.Errorf("insert run: %w", err)
 	}
@@ -136,12 +143,12 @@ func (db *DB) InsertRun(ctx context.Context, r CommandRun) (CommandRun, error) {
 // LatestRun returns the most recent run of a kind for a project, or ErrNotFound.
 func (db *DB) LatestRun(ctx context.Context, projectID int64, kind string) (CommandRun, error) {
 	var r CommandRun
-	var started, summary, lint string
+	var started, summary, lint, security string
 	err := db.sql.QueryRowContext(ctx, `
-		SELECT id, project_id, kind, command, status, exit_code, duration_ms, stdout, stderr, truncated, error, started_at, summary, lint_summary
+		SELECT id, project_id, kind, command, status, exit_code, duration_ms, stdout, stderr, truncated, error, started_at, summary, lint_summary, security_summary
 		FROM command_runs WHERE project_id = ? AND kind = ? ORDER BY id DESC LIMIT 1`, projectID, kind).
 		Scan(&r.ID, &r.ProjectID, &r.Kind, &r.Command, &r.Status, &r.ExitCode, &r.DurationMS,
-			&r.Stdout, &r.Stderr, &r.Truncated, &r.Error, &started, &summary, &lint)
+			&r.Stdout, &r.Stderr, &r.Truncated, &r.Error, &started, &summary, &lint, &security)
 	if errors.Is(err, sql.ErrNoRows) {
 		return CommandRun{}, ErrNotFound
 	}
@@ -161,6 +168,12 @@ func (db *DB) LatestRun(ctx context.Context, projectID int64, kind string) (Comm
 		r.Lint = &LintSummary{}
 		if err := json.Unmarshal([]byte(lint), r.Lint); err != nil {
 			return CommandRun{}, fmt.Errorf("decode lint summary: %w", err)
+		}
+	}
+	if security != "" {
+		r.Security = &SecuritySummary{}
+		if err := json.Unmarshal([]byte(security), r.Security); err != nil {
+			return CommandRun{}, fmt.Errorf("decode security summary: %w", err)
 		}
 	}
 	return r, nil
@@ -234,4 +247,38 @@ type LintIssue struct {
 	Severity string `json:"severity"`
 	Rule     string `json:"rule,omitempty"`
 	Message  string `json:"message"`
+}
+
+// Security finding kinds.
+const (
+	FindingVulnerability = "vulnerability"
+	FindingSecret        = "secret"
+)
+
+// SecuritySummary is the structured result of a security scan.
+type SecuritySummary struct {
+	Critical int               `json:"critical"`
+	High     int               `json:"high"`
+	Medium   int               `json:"medium"`
+	Low      int               `json:"low"`
+	Unknown  int               `json:"unknown"`
+	Findings []SecurityFinding `json:"findings"` // most severe first, capped
+}
+
+// Total returns the number of findings, including those not listed.
+func (s SecuritySummary) Total() int { return s.Critical + s.High + s.Medium + s.Low + s.Unknown }
+
+// SecurityFinding is one vulnerable package or exposed secret. The secret
+// value itself is never stored.
+type SecurityFinding struct {
+	Kind      string `json:"kind"`
+	Severity  string `json:"severity"` // critical, high, medium, low, unknown
+	ID        string `json:"id"`       // CVE/GHSA ID or secret rule
+	Title     string `json:"title,omitempty"`
+	Target    string `json:"target"` // lockfile or file path
+	Package   string `json:"package,omitempty"`
+	Installed string `json:"installed,omitempty"`
+	Fixed     string `json:"fixed,omitempty"`
+	Line      int    `json:"line,omitempty"`
+	URL       string `json:"url,omitempty"`
 }
