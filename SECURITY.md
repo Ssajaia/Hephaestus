@@ -22,8 +22,14 @@ judging whether something is a vulnerability:
 
 - Heph has **no authentication**. It binds to `127.0.0.1` by default; anyone
   who can reach its address can use every feature.
-- **Running tests executes commands** on the machine with the permissions of
-  the user running Heph. This is intended behavior, not a vulnerability.
+- **Running tests, code quality checks and security scans executes
+  commands** on the machine with the permissions of the user running Heph.
+  This is intended behavior, not a vulnerability.
+- **Stress tests** only target loopback and private network addresses and
+  never follow redirects. A way to aim a stress test at a public address
+  **is** a vulnerability.
+- Security scans never store secret values found in a project, only the rule,
+  file and line. Raw scanner output is shown as the scanner printed it.
 - Heph rejects requests with a non-local `Host` header when bound to
   loopback (DNS rebinding) and rejects cross-origin state-changing requests
   (CSRF). Bypasses of these protections **are** vulnerabilities.

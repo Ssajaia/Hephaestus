@@ -7,6 +7,22 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.6.4] - 2026-12-01
+
+### Added
+
+- Security panel on the project page: scan dependencies for known
+  vulnerabilities and source files for hardcoded secrets with Trivy
+  (`trivy fs --scanners vuln,secret`). Findings are listed most severe first
+  with package, installed and fixed version, CVE link and lockfile; secrets
+  with file and line. Counts by severity: critical, high, medium, low.
+- Secret values are never stored; only the rule, file and line.
+- Native audit tools suggested as alternatives (raw output only):
+  govulncheck, npm/Yarn/pnpm audit, pip-audit, cargo audit, composer audit,
+  bundler-audit and `dotnet list package --vulnerable`.
+- `security` run kind for the generic API (`/commands/security`,
+  `/runs/security`, `/runs/security/latest`).
+
 ## [0.4.0] - 2026-11-30
 
 ### Added
@@ -121,7 +137,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Tests for configuration, database, project registration and HTTP handlers.
 - GitHub Actions workflow building and testing on Linux, Windows and macOS.
 
-[Unreleased]: https://github.com/Ssajaia/Hephaestus/compare/v0.4.0...HEAD
+[Unreleased]: https://github.com/Ssajaia/Hephaestus/compare/v0.6.4...HEAD
+[0.6.4]: https://github.com/Ssajaia/Hephaestus/compare/v0.4.0...v0.6.4
 [0.4.0]: https://github.com/Ssajaia/Hephaestus/compare/v0.3.0...v0.4.0
 [0.3.0]: https://github.com/Ssajaia/Hephaestus/compare/v0.2.0...v0.3.0
 [0.2.0]: https://github.com/Ssajaia/Hephaestus/compare/v0.1.0...v0.2.0

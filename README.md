@@ -40,6 +40,7 @@ Open http://127.0.0.1:8080, add a project directory, and click **Run tests**.
 - **Build tool detection** — Heph suggests the test command from the project's build files (Maven, Gradle, Go, Cargo, npm, pytest and more), so most projects need no configuration.
 - **Test summaries** — for Maven and Gradle, every test is listed as passed, failed or skipped, read from the JUnit XML reports they write.
 - **Code quality** — run the project's linter (golangci-lint, ESLint, Ruff, Clippy, Checkstyle, PHPStan, RuboCop, ShellCheck, ...) with one click and see every issue with its file, line, severity and rule.
+- **Security** — scan dependencies for known vulnerabilities and code for hardcoded secrets with [Trivy](https://trivy.dev); findings listed by severity with CVE, package and fixed version.
 - **Stress testing** — load a local URL with up to 100 virtual users and see requests per second, average and P95 latency, failure rate and per-second charts. Built in; nothing to install.
 
 ## Requirements
@@ -97,8 +98,9 @@ Flags override environment variables. The user config dir is `~/.config` on Linu
 3. The **Languages** section fills in automatically. Use **Rescan** after changing the project.
 4. In **Tests**, click **Run tests**. If Heph detected a build tool, leaving the command field empty uses the detected command; otherwise type the command, e.g. `go test ./...`. The page shows the result when the command finishes.
 5. In **Code quality**, click **Run checks** to run the detected linter (or type your own command). Issues are listed by file and line above the raw output.
-6. In **Stress testing**, start your app, enter its URL (e.g. `http://localhost:8080/`), set virtual users and duration and click **Start test**. Results update every second; **Stop** ends the test early. Only localhost and private network addresses are accepted.
-7. **Remove registration** on the details page deletes the record from Heph only. The directory is never modified.
+6. In **Security**, click **Run scan** to run Trivy (install it first). Vulnerable packages and found secrets are listed most severe first. The first scan downloads Trivy's vulnerability database and needs internet.
+7. In **Stress testing**, start your app, enter its URL (e.g. `http://localhost:8080/`), set virtual users and duration and click **Start test**. Results update every second; **Stop** ends the test early. Only localhost and private network addresses are accepted.
+8. **Remove registration** on the details page deletes the record from Heph only. The directory is never modified.
 
 ### Language detection
 
@@ -155,6 +157,20 @@ Like tests, Heph checks the project root and suggests the project's own linters.
 
 Recognized output shapes: `file:line:col: message` (go vet, golangci-lint, Ruff, Clippy, ShellCheck, RuboCop, PHPStan), ESLint's default "stylish" output, MSBuild `file(line,col): warning CODE: message` (dotnet), and Maven `[WARN] file:[line,col] message` (Checkstyle). Only lines pointing to files that exist in the project are counted as issues. Other linters still work; their output appears in the console without the issue list.
 
+### Security scan detection
+
+Trivy is always suggested first: it reads the lockfiles of Go, npm/Yarn/pnpm, Python, Rust, Java (Maven/Gradle), .NET, PHP and Ruby projects and also finds secrets in source files. The command uses `--exit-code 1`, so a scan with findings shows **FINDINGS**, and JSON output, so Heph can list them. The native audit tools below are suggested as alternatives; their output is shown as-is, without a findings list.
+
+| Found in project root | Alternative command |
+|---|---|
+| `go.mod` | `govulncheck ./...` |
+| `pnpm-lock.yaml` / `yarn.lock` / `package.json` | `pnpm audit` / `yarn audit` / `npm audit` |
+| `pyproject.toml`, `requirements.txt`, `setup.py`, `Pipfile` | `pip-audit` |
+| `Cargo.toml` | `cargo audit` |
+| `composer.json` | `composer audit` |
+| `Gemfile.lock` | `bundle audit check` |
+| `*.sln`, `*.csproj`, `*.fsproj` | `dotnet list package --vulnerable --include-transitive` |
+
 ## REST API
 
 | Method | Path | Description |
@@ -166,8 +182,8 @@ Recognized output shapes: `file:line:col: message` (go vet, golangci-lint, Ruff,
 | DELETE | `/api/projects/{id}` | Remove registration → 204 / 404 |
 | GET | `/api/projects/{id}/languages` | Language statistics and analysis status |
 | POST | `/api/projects/{id}/languages/scan` | Start a rescan in the background → 202 |
-| PUT | `/api/projects/{id}/commands/{kind}` | Save the command for `test` or `lint`; empty clears it |
-| POST | `/api/projects/{id}/runs/{kind}` | Run `test` or `lint` and respond when finished → 200 / 400 / 404 / 409 |
+| PUT | `/api/projects/{id}/commands/{kind}` | Save the command for `test`, `lint` or `security`; empty clears it |
+| POST | `/api/projects/{id}/runs/{kind}` | Run `test`, `lint` or `security` and respond when finished → 200 / 400 / 404 / 409 |
 | GET | `/api/projects/{id}/runs/{kind}/latest` | Most recent run of that kind → 200 / 404 |
 | POST | `/api/projects/{id}/stress` | Start a stress test `{"url": "http://localhost:8080/", "vus": 10, "durationS": 30}` → 202 / 400 / 409 |
 | POST | `/api/projects/{id}/stress/stop` | Stop the running stress test → 204 / 409 |
@@ -194,7 +210,7 @@ internal/config      flags + environment
 internal/database    SQLite open, migrations (PRAGMA user_version), queries
 internal/projects    path validation and registration service
 internal/languages   language definitions, directory scanner, background analyzer
-internal/runner      command execution, test and lint detection, report and lint output parsing
+internal/runner      command execution, test/lint/security detection, report, lint and Trivy output parsing
 internal/stress      HTTP load generator and stress test manager
 internal/server      routing, middleware, API and page handlers
 web/                 embedded templates/ and static/
@@ -212,6 +228,8 @@ web/                 embedded templates/ and static/
 | Command with `&&`, `\|` or `VAR=value` doesn't work | Commands run without a shell. Call a shell explicitly: `sh -c "npm ci && npm test"` or `cmd /c "npm ci && npm test"`. |
 | Windows: `python3` not found | Heph suggests `python` on Windows. If you saved `python3`, clear the field or change it. |
 | Code quality shows output but no issue list | The linter's output format isn't recognized, or it reported paths outside the project. Use the suggested command (it selects a supported format). |
+| Security scan fails on first run | Trivy downloads its vulnerability database (tens of MB) on first use and needs internet. Run `trivy fs .` once in a terminal to see the error. |
+| Security shows output but no findings list | Only Trivy's JSON output is parsed. Keep `--format json` in the command; other audit tools show raw output. |
 | `golangci-lint` not found | Install it, or use the **go vet** chip, which needs only Go. |
 | Run stops after 10 minutes with TIMED OUT | Runs are limited to 10 minutes. Run a smaller test selection. |
 | Project shows a **missing** badge | The registered directory was moved, renamed or deleted. Remove the registration and add the new path. |
