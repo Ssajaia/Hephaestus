@@ -46,6 +46,9 @@ func TestHelperProcess(t *testing.T) {
 		fmt.Fprintln(os.Stderr, "# example")
 		fmt.Fprintln(os.Stderr, "./main.go:3:2: unreachable code")
 		os.Exit(1)
+	case "trivy": // behaves like trivy with --exit-code 1 and findings
+		fmt.Println(`{"SchemaVersion":2,"Results":[{"Target":"go.sum","Vulnerabilities":[{"VulnerabilityID":"CVE-2024-1","PkgName":"golang.org/x/net","InstalledVersion":"v0.1.0","FixedVersion":"v0.2.0","Severity":"HIGH"}]}]}`)
+		os.Exit(1)
 	case "sleep":
 		time.Sleep(time.Minute)
 		os.Exit(0)

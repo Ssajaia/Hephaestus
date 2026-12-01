@@ -22,8 +22,9 @@ const maxCommandLength = 1000
 
 // detectors return suggested commands for each run kind.
 var detectors = map[string]func(dir string) []Suggestion{
-	database.RunKindTest: Detect,
-	database.RunKindLint: DetectLint,
+	database.RunKindTest:     Detect,
+	database.RunKindLint:     DetectLint,
+	database.RunKindSecurity: DetectSecurity,
 }
 
 // DetectKind returns suggested commands of a kind for dir.
@@ -39,7 +40,7 @@ type runKey struct {
 	projectID int64
 }
 
-// Service stores per-project commands (tests, lint), runs them one at a time
+// Service stores per-project commands (tests, lint, security), runs them one at a time
 // per project and kind, and persists results.
 type Service struct {
 	db      *database.DB
@@ -132,7 +133,11 @@ func (s *Service) Run(ctx context.Context, kind string, projectID int64, dir str
 	if kind == database.RunKindTest {
 		before = SnapshotReports(dir)
 	}
-	res, err := Run(ctx, Spec{Dir: dir, Args: args, Timeout: s.timeout})
+	spec := Spec{Dir: dir, Args: args, Timeout: s.timeout}
+	if kind == database.RunKindSecurity {
+		spec.MaxOutput = securityMaxOutput
+	}
+	res, err := Run(ctx, spec)
 	if err != nil {
 		return database.CommandRun{}, err
 	}
@@ -147,6 +152,15 @@ func (s *Service) Run(ctx context.Context, kind string, projectID int64, dir str
 		run.Summary = ReadReports(dir, before)
 	case database.RunKindLint:
 		run.Lint = ParseLintOutput(dir, res.Stdout+"\n"+res.Stderr)
+	case database.RunKindSecurity:
+		run.Security = ParseTrivyJSON(res.Stdout)
+		// Keep only the first DefaultMaxOutput bytes of each stream for display.
+		if len(run.Stdout) > DefaultMaxOutput {
+			run.Stdout, run.Truncated = run.Stdout[:DefaultMaxOutput], true
+		}
+		if len(run.Stderr) > DefaultMaxOutput {
+			run.Stderr, run.Truncated = run.Stderr[:DefaultMaxOutput], true
+		}
 	}
 	return s.db.InsertRun(ctx, run)
 }
