@@ -3,6 +3,7 @@ package runner
 import (
 	"context"
 	"errors"
+	"os/exec"
 	"strings"
 	"sync"
 	"time"
@@ -27,12 +28,32 @@ var detectors = map[string]func(dir string) []Suggestion{
 	database.RunKindSecurity: DetectSecurity,
 }
 
+// dockerImages maps a suggested tool to an image that contains it. Tools that
+// need the project's own dependencies installed (npm, pytest, PHPStan, ...)
+// have no image, because a bare image cannot run them.
+var dockerImages = map[string]string{
+	"Go": "golang:1", "go vet": "golang:1", "golangci-lint": "golangci/golangci-lint:latest",
+	"Cargo": "rust:1",
+	"Maven": "maven:3-eclipse-temurin-21", "Maven (wrapper)": "maven:3-eclipse-temurin-21",
+	"Checkstyle": "maven:3-eclipse-temurin-21", "PMD": "maven:3-eclipse-temurin-21",
+	"Gradle": "gradle:jdk21", "Gradle (wrapper)": "gradle:jdk21", "Gradle check": "gradle:jdk21",
+	".NET": "mcr.microsoft.com/dotnet/sdk:9.0", "dotnet format": "mcr.microsoft.com/dotnet/sdk:9.0",
+	"dotnet": "mcr.microsoft.com/dotnet/sdk:9.0",
+	"Ruff":   "ghcr.io/astral-sh/ruff:latest", "ShellCheck": "koalaman/shellcheck:stable",
+	"trivy": "aquasec/trivy:latest",
+}
+
 // DetectKind returns suggested commands of a kind for dir.
 func DetectKind(kind, dir string) []Suggestion {
-	if d, ok := detectors[kind]; ok {
-		return d(dir)
+	d, ok := detectors[kind]
+	if !ok {
+		return nil
 	}
-	return nil
+	sug := d(dir)
+	for i := range sug {
+		sug[i].Image = dockerImages[sug[i].Tool]
+	}
+	return sug
 }
 
 type runKey struct {
@@ -72,6 +93,27 @@ func (s *Service) Command(ctx context.Context, kind string, projectID int64) (st
 		return "", ErrUnknownKind
 	}
 	return s.db.Command(ctx, projectID, kind)
+}
+
+// Image returns the Docker image configured for a kind ("" runs on the host).
+func (s *Service) Image(ctx context.Context, kind string, projectID int64) (string, error) {
+	if !database.ValidRunKind(kind) {
+		return "", ErrUnknownKind
+	}
+	return s.db.Image(ctx, projectID, kind)
+}
+
+// SetImage validates and stores the Docker image of a kind. An empty image
+// runs commands on the host.
+func (s *Service) SetImage(ctx context.Context, kind string, projectID int64, image string) (string, error) {
+	if !database.ValidRunKind(kind) {
+		return "", ErrUnknownKind
+	}
+	image = strings.TrimSpace(image)
+	if image != "" && !ValidImage(image) {
+		return "", &InputError{Msg: "Invalid Docker image name."}
+	}
+	return image, s.db.SetImage(ctx, projectID, kind, image)
 }
 
 // SetCommand validates and stores a project's command of a kind. An empty
@@ -114,6 +156,21 @@ func (s *Service) Run(ctx context.Context, kind string, projectID int64, dir str
 	if err != nil || len(args) == 0 {
 		return database.CommandRun{}, ErrNoCommand
 	}
+	image, err := s.db.Image(ctx, projectID, kind)
+	if err != nil {
+		return database.CommandRun{}, err
+	}
+	shown, container := command, ""
+	if image != "" {
+		if _, err := exec.LookPath(dockerBin); err != nil {
+			return database.CommandRun{}, ErrDockerMissing
+		}
+		container = containerName()
+		if args, err = dockerArgs(container, dir, image, kind == database.RunKindSecurity, args); err != nil {
+			return database.CommandRun{}, err
+		}
+		shown = "(docker " + image + ") " + command
+	}
 
 	key := runKey{kind, projectID}
 	s.mu.Lock()
@@ -140,6 +197,18 @@ func (s *Service) Run(ctx context.Context, kind string, projectID int64, dir str
 	res, err := Run(ctx, spec)
 	if err != nil {
 		return database.CommandRun{}, err
+	}
+	if image != "" {
+		if res.Status == StatusTimedOut || res.Status == StatusError {
+			removeContainer(container)
+		}
+		if hint := dockerHint(res); hint != "" && res.Error == "" {
+			res.Error, res.Status = hint, StatusError // Docker itself failed; not a result of the tool
+		}
+		res.Command = shown
+		// Tools print container paths; map them back to project files.
+		res.Stdout = strings.ReplaceAll(res.Stdout, containerDir+"/", "")
+		res.Stderr = strings.ReplaceAll(res.Stderr, containerDir+"/", "")
 	}
 	run := database.CommandRun{
 		ProjectID: projectID, Kind: kind,

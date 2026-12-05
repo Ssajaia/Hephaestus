@@ -21,6 +21,7 @@ import (
 type Suggestion struct {
 	Tool    string `json:"tool"`
 	Command string `json:"command"`
+	Image   string `json:"image,omitempty"` // Docker image that can run Command; "" if none is suggested
 }
 
 // Detect inspects only the project root and returns suggested test commands,
