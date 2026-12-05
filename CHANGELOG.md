@@ -7,6 +7,25 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- Run tests, code quality checks and security scans inside Docker: each panel
+  has an optional **Docker image** field. With an image set, Heph runs
+  `docker run` with the project mounted at `/work`, so the tool does not have
+  to be installed on your machine. Detected tools that can run from a bare
+  image (Go, golangci-lint, Cargo, Maven, Gradle, .NET, Ruff, ShellCheck,
+  Trivy) get an extra "in Docker" suggestion.
+- A shared `heph-cache` volume keeps tool caches (such as Trivy's
+  vulnerability database) between runs. Security scans mount the project
+  read-only.
+- Clear errors when Docker is not installed or not running, or the image
+  cannot be found. A timed-out container is removed.
+- `PUT /api/projects/{id}/commands/{kind}` accepts an optional `image`.
+
+### Upgrade notes
+
+- The database gains three columns (one per run kind) on first start.
+
 ## [0.6.4] - 2026-12-01
 
 ### Added

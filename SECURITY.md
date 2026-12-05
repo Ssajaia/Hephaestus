@@ -25,6 +25,10 @@ judging whether something is a vulnerability:
 - **Running tests, code quality checks and security scans executes
   commands** on the machine with the permissions of the user running Heph.
   This is intended behavior, not a vulnerability.
+- With a **Docker image** set, commands run in a container with the project
+  mounted at `/work` (read-only for security scans). A container is not a
+  full sandbox: tests still run the project's own code with access to that
+  directory and the network.
 - **Stress tests** only target loopback and private network addresses and
   never follow redirects. A way to aim a stress test at a public address
   **is** a vulnerability.

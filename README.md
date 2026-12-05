@@ -41,6 +41,7 @@ Open http://127.0.0.1:8080, add a project directory, and click **Run tests**.
 - **Test summaries** — for Maven and Gradle, every test is listed as passed, failed or skipped, read from the JUnit XML reports they write.
 - **Code quality** — run the project's linter (golangci-lint, ESLint, Ruff, Clippy, Checkstyle, PHPStan, RuboCop, ShellCheck, ...) with one click and see every issue with its file, line, severity and rule.
 - **Security** — scan dependencies for known vulnerabilities and code for hardcoded secrets with [Trivy](https://trivy.dev); findings listed by severity with CVE, package and fixed version.
+- **Docker mode** — run any of the three command panels inside a Docker image instead of on your machine, so the linter or scanner needs no local install.
 - **Stress testing** — load a local URL with up to 100 virtual users and see requests per second, average and P95 latency, failure rate and per-second charts. Built in; nothing to install.
 
 ## Requirements
@@ -171,6 +172,24 @@ Trivy is always suggested first: it reads the lockfiles of Go, npm/Yarn/pnpm, Py
 | `Gemfile.lock` | `bundle audit check` |
 | `*.sln`, `*.csproj`, `*.fsproj` | `dotnet list package --vulnerable --include-transitive` |
 
+### Docker mode
+
+Set **Docker image** in a panel (or click a *… in Docker* chip) and Heph runs
+
+```
+docker run --rm --init --mount <project>:/work --mount heph-cache:/root/.cache -w /work --entrypoint "" <image> <command>
+```
+
+The command is the same as without Docker; the image's own entrypoint is cleared, so `golangci-lint run` runs exactly as written. Leave the field empty to run on your machine.
+
+- Docker must be installed and running. The first run pulls the image, which can take a while.
+- The project is mounted read-write, so test reports and build output appear in your project as usual. Security scans mount it read-only.
+- `heph-cache` keeps tool caches between runs, so Trivy downloads its database once.
+- Paths in the output are mapped back to project files, so the issue list works as before.
+- Suggestions exist only for tools a bare image can run. Tools that need your project's installed dependencies (npm, pytest, PHPStan, ...) have none; a bare image cannot see your `node_modules` or virtualenv.
+- On Linux, files a container creates in your project are owned by the image's user (usually root). Docker Desktop on Windows and macOS does not do this.
+- Project paths containing a comma cannot be mounted.
+
 ## REST API
 
 | Method | Path | Description |
@@ -182,7 +201,7 @@ Trivy is always suggested first: it reads the lockfiles of Go, npm/Yarn/pnpm, Py
 | DELETE | `/api/projects/{id}` | Remove registration → 204 / 404 |
 | GET | `/api/projects/{id}/languages` | Language statistics and analysis status |
 | POST | `/api/projects/{id}/languages/scan` | Start a rescan in the background → 202 |
-| PUT | `/api/projects/{id}/commands/{kind}` | Save the command for `test`, `lint` or `security`; empty clears it |
+| PUT | `/api/projects/{id}/commands/{kind}` | Save the command (and optionally `image`) for `test`, `lint` or `security`; empty clears it |
 | POST | `/api/projects/{id}/runs/{kind}` | Run `test`, `lint` or `security` and respond when finished → 200 / 400 / 404 / 409 |
 | GET | `/api/projects/{id}/runs/{kind}/latest` | Most recent run of that kind → 200 / 404 |
 | POST | `/api/projects/{id}/stress` | Start a stress test `{"url": "http://localhost:8080/", "vus": 10, "durationS": 30}` → 202 / 400 / 409 |
@@ -230,6 +249,8 @@ web/                 embedded templates/ and static/
 | Code quality shows output but no issue list | The linter's output format isn't recognized, or it reported paths outside the project. Use the suggested command (it selects a supported format). |
 | Security scan fails on first run | Trivy downloads its vulnerability database (tens of MB) on first use and needs internet. Run `trivy fs .` once in a terminal to see the error. |
 | Security shows output but no findings list | Only Trivy's JSON output is parsed. Keep `--format json` in the command; other audit tools show raw output. |
+| "Docker is not running" | Start Docker Desktop or the Docker service, then run again. |
+| "Docker could not find that image" | Check the image name and tag, and that you are online for the first pull. |
 | `golangci-lint` not found | Install it, or use the **go vet** chip, which needs only Go. |
 | Run stops after 10 minutes with TIMED OUT | Runs are limited to 10 minutes. Run a smaller test selection. |
 | Project shows a **missing** badge | The registered directory was moved, renamed or deleted. Remove the registration and add the new path. |
