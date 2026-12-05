@@ -24,6 +24,14 @@ var commandColumns = map[string]string{
 	RunKindSecurity: "security_command",
 }
 
+// imageColumns maps a run kind to the projects column holding its Docker
+// image ("" runs on the host). Only these fixed names are interpolated into SQL.
+var imageColumns = map[string]string{
+	RunKindTest:     "test_image",
+	RunKindLint:     "lint_image",
+	RunKindSecurity: "security_image",
+}
+
 // ValidRunKind reports whether kind is a known run kind.
 func ValidRunKind(kind string) bool {
 	_, ok := commandColumns[kind]
@@ -81,6 +89,41 @@ func (db *DB) SetCommand(ctx context.Context, projectID int64, kind, command str
 	}
 	if n, err := res.RowsAffected(); err != nil {
 		return fmt.Errorf("set %s command: %w", kind, err)
+	} else if n == 0 {
+		return ErrNotFound
+	}
+	return nil
+}
+
+// Image returns the Docker image configured for a kind ("" if unset).
+func (db *DB) Image(ctx context.Context, projectID int64, kind string) (string, error) {
+	col, ok := imageColumns[kind]
+	if !ok {
+		return "", fmt.Errorf("unknown run kind %q", kind)
+	}
+	var img string
+	err := db.sql.QueryRowContext(ctx, `SELECT `+col+` FROM projects WHERE id = ?`, projectID).Scan(&img)
+	if errors.Is(err, sql.ErrNoRows) {
+		return "", ErrNotFound
+	}
+	if err != nil {
+		return "", fmt.Errorf("get %s image: %w", kind, err)
+	}
+	return img, nil
+}
+
+// SetImage stores the Docker image of a kind for a project.
+func (db *DB) SetImage(ctx context.Context, projectID int64, kind, image string) error {
+	col, ok := imageColumns[kind]
+	if !ok {
+		return fmt.Errorf("unknown run kind %q", kind)
+	}
+	res, err := db.sql.ExecContext(ctx, `UPDATE projects SET `+col+` = ? WHERE id = ?`, image, projectID)
+	if err != nil {
+		return fmt.Errorf("set %s image: %w", kind, err)
+	}
+	if n, err := res.RowsAffected(); err != nil {
+		return fmt.Errorf("set %s image: %w", kind, err)
 	} else if n == 0 {
 		return ErrNotFound
 	}

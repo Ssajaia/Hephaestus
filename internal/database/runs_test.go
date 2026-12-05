@@ -89,3 +89,27 @@ func TestCommandsPerKind(t *testing.T) {
 		t.Fatalf("lint run = %+v, %v", got, err)
 	}
 }
+
+func TestImagesPerKind(t *testing.T) {
+	ctx := context.Background()
+	db, _ := openTemp(t)
+	p, err := db.InsertProject(ctx, "p", "/x/p", time.Now())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := db.SetImage(ctx, p.ID, RunKindSecurity, "aquasec/trivy:latest"); err != nil {
+		t.Fatal(err)
+	}
+	if img, _ := db.Image(ctx, p.ID, RunKindSecurity); img != "aquasec/trivy:latest" {
+		t.Fatalf("security image = %q", img)
+	}
+	if img, _ := db.Image(ctx, p.ID, RunKindTest); img != "" {
+		t.Fatalf("test image = %q", img)
+	}
+	if err := db.SetImage(ctx, p.ID+1, RunKindTest, "x"); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("unknown project: %v", err)
+	}
+	if err := db.SetImage(ctx, p.ID, "bogus", "x"); err == nil {
+		t.Fatal("unknown kind accepted")
+	}
+}

@@ -84,6 +84,9 @@ var migrations = []string{
 	);`,
 	`ALTER TABLE projects ADD COLUMN security_command TEXT NOT NULL DEFAULT '';`,
 	`ALTER TABLE command_runs ADD COLUMN security_summary TEXT NOT NULL DEFAULT '';`,
+	`ALTER TABLE projects ADD COLUMN test_image TEXT NOT NULL DEFAULT '';`,
+	`ALTER TABLE projects ADD COLUMN lint_image TEXT NOT NULL DEFAULT '';`,
+	`ALTER TABLE projects ADD COLUMN security_image TEXT NOT NULL DEFAULT '';`,
 }
 
 // Open opens (creating if necessary) the database at path and applies migrations.
