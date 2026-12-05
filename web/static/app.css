@@ -195,3 +195,5 @@ input[type=text]:focus, input[type=url]:focus, input[type=number]:focus { border
 .sev-badge.sev-medium { color: var(--warn); }
 .sev-badge.sev-low, .sev-badge.sev-unknown { color: var(--muted); }
 .console-issues a { color: var(--accent); }
+
+.image-label { margin-top: 12px; }

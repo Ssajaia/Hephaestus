@@ -118,14 +118,18 @@
       <button class="btn" type="button" data-save-command>Save</button>
       <button class="btn primary" type="submit" data-run {{if .Running}}disabled{{end}}>{{.RunLabel}}</button>
     </div>
+    <label for="{{.Kind}}-image" class="image-label">Docker image <span class="muted">(optional; empty runs on this machine)</span></label>
+    <div class="row">
+      <input id="{{.Kind}}-image" name="image" type="text" class="mono" value="{{.Image}}" placeholder="e.g. golang:1" autocomplete="off" spellcheck="false">
+    </div>
     {{if .Detected}}
     <div class="detected">
       <span class="muted">Detected:</span>
-      {{range .Detected}}<button type="button" class="chip" data-use-command="{{.Command}}" title="{{.Command}}">{{.Tool}}</button>{{end}}
+      {{range .Detected}}<button type="button" class="chip" data-use-command="{{.Command}}" data-use-image="" title="{{.Command}}">{{.Tool}}</button>{{if .Image}}<button type="button" class="chip" data-use-command="{{.Command}}" data-use-image="{{.Image}}" title="Run in Docker image {{.Image}}">{{.Tool}} in Docker</button>{{end}}{{end}}
       {{if not .Command}}<span class="muted">Leave the field empty to use <code>{{(index .Detected 0).Command}}</code>.</span>{{end}}
     </div>
     {{end}}
-    <p class="hint">Runs in the project directory without a shell: pipes, redirects and environment variables are not interpreted. Use quotes for arguments with spaces.</p>
+    <p class="hint">Runs in the project directory without a shell: pipes, redirects and environment variables are not interpreted. Use quotes for arguments with spaces. With a Docker image, the project is mounted at /work and the command runs inside the container.</p>
     <p class="form-error" role="alert" hidden></p>
   </form>
 

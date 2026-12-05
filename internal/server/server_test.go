@@ -540,3 +540,37 @@ func TestStressFlow(t *testing.T) {
 		time.Sleep(50 * time.Millisecond)
 	}
 }
+
+func TestImageSetting(t *testing.T) {
+	s := newTestServer(t)
+	dir, _ := filepath.EvalSymlinks(t.TempDir())
+	rec := do(t, s, "POST", "/api/projects", jsonPath(dir))
+	var p projects.Project
+	if err := json.Unmarshal(rec.Body.Bytes(), &p); err != nil {
+		t.Fatal(err)
+	}
+	url := fmt.Sprintf("/api/projects/%d/commands/lint", p.ID)
+
+	rec = do(t, s, "PUT", url, `{"command":"ruff check .","image":"ghcr.io/astral-sh/ruff:latest"}`)
+	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), `"image":"ghcr.io/astral-sh/ruff:latest"`) {
+		t.Fatalf("set image: %d %s", rec.Code, rec.Body)
+	}
+	// Omitting the image keeps it.
+	rec = do(t, s, "PUT", url, `{"command":"ruff check src"}`)
+	if !strings.Contains(rec.Body.String(), `"image":"ghcr.io/astral-sh/ruff:latest"`) {
+		t.Fatalf("image dropped: %s", rec.Body)
+	}
+	// A bad image is rejected and changes nothing, including the command.
+	if rec := do(t, s, "PUT", url, `{"command":"other","image":"--privileged"}`); rec.Code != http.StatusBadRequest {
+		t.Fatalf("bad image: %d", rec.Code)
+	}
+	page := do(t, s, "GET", fmt.Sprintf("/projects/%d", p.ID), "").Body.String()
+	if !strings.Contains(page, `value="ruff check src"`) || !strings.Contains(page, `value="ghcr.io/astral-sh/ruff:latest"`) {
+		t.Fatal("project page does not show the stored command and image")
+	}
+	// An empty image switches back to running on the host.
+	rec = do(t, s, "PUT", url, `{"command":"ruff check src","image":""}`)
+	if !strings.Contains(rec.Body.String(), `"image":""`) {
+		t.Fatalf("clear image: %s", rec.Body)
+	}
+}

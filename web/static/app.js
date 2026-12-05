@@ -103,6 +103,7 @@ function initRunPanel(section) {
   const kind = section.dataset.kind;
   const form = section.querySelector("form");
   const input = form.querySelector("input[name=command]");
+  const imageInput = form.querySelector("input[name=image]");
   const runBtn = form.querySelector("[data-run]");
   const saveBtn = form.querySelector("[data-save-command]");
   const errorEl = form.querySelector(".form-error");
@@ -122,14 +123,16 @@ function initRunPanel(section) {
   };
 
   const saveCommand = async () => {
-    const data = await apiRequest("PUT", `/api/projects/${id}/commands/${kind}`, { command: input.value });
+    const data = await apiRequest("PUT", `/api/projects/${id}/commands/${kind}`, { command: input.value, image: imageInput.value });
     input.value = data.command;
+    imageInput.value = data.image;
     return data.command;
   };
 
   section.querySelectorAll("[data-use-command]").forEach((chip) => {
     chip.addEventListener("click", () => {
       input.value = chip.dataset.useCommand;
+      imageInput.value = chip.dataset.useImage || "";
       input.focus();
     });
   });
@@ -153,7 +156,7 @@ function initRunPanel(section) {
     showError(errorEl, "");
     const detected = input.dataset.detected;
     if (!input.value.trim() && !detected) { showError(errorEl, "Enter a command first."); input.focus(); return; }
-    runBtn.disabled = saveBtn.disabled = input.disabled = true;
+    runBtn.disabled = saveBtn.disabled = input.disabled = imageInput.disabled = true;
     try {
       // An empty field keeps using the detected command.
       const command = (await saveCommand()) || detected;
@@ -165,7 +168,7 @@ function initRunPanel(section) {
       runningEl.hidden = true;
       others().forEach((el) => (el.hidden = false));
       showError(errorEl, err.message);
-      runBtn.disabled = saveBtn.disabled = input.disabled = false;
+      runBtn.disabled = saveBtn.disabled = input.disabled = imageInput.disabled = false;
     }
   });
 

@@ -8,6 +8,7 @@ import (
 	"mime"
 	"net/http"
 	"os"
+	"strings"
 	"time"
 
 	"github.com/ssajaia/hephaestus/internal/database"
@@ -44,6 +45,7 @@ type runPanelView struct {
 	panelInfo
 	ProjectID int64
 	Command   string
+	Image     string
 	Detected  []runner.Suggestion
 	Running   bool
 	HasRun    bool
@@ -57,12 +59,16 @@ func (s *Server) loadPanels(ctx context.Context, projectID int64, dir string) ([
 		if err != nil {
 			return nil, err
 		}
+		img, err := s.runner.Image(ctx, info.Kind, projectID)
+		if err != nil {
+			return nil, err
+		}
 		run, found, err := s.runner.Latest(ctx, info.Kind, projectID)
 		if err != nil {
 			return nil, err
 		}
 		views = append(views, runPanelView{
-			panelInfo: info, ProjectID: projectID, Command: cmd,
+			panelInfo: info, ProjectID: projectID, Command: cmd, Image: img,
 			Detected: runner.DetectKind(info.Kind, dir),
 			Running:  s.runner.Running(info.Kind, projectID), HasRun: found, Run: run,
 		})
@@ -89,7 +95,8 @@ func parseKind(w http.ResponseWriter, r *http.Request) (string, bool) {
 }
 
 type commandRequest struct {
-	Command string `json:"command"`
+	Command string  `json:"command"`
+	Image   *string `json:"image"` // Docker image; omitted keeps the stored one, "" runs on the host
 }
 
 func (s *Server) handleSetCommand(w http.ResponseWriter, r *http.Request) {
@@ -113,11 +120,24 @@ func (s *Server) handleSetCommand(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, `Invalid JSON body. Expected {"command": "..."}.`)
 		return
 	}
-	cmd, err := s.runner.SetCommand(r.Context(), kind, id, req.Command)
 	var ie *runner.InputError
+	if req.Image != nil {
+		// Validate before writing anything so a bad image changes nothing.
+		if img := strings.TrimSpace(*req.Image); img != "" && !runner.ValidImage(img) {
+			writeError(w, http.StatusBadRequest, "Invalid Docker image name.")
+			return
+		}
+	}
+	cmd, err := s.runner.SetCommand(r.Context(), kind, id, req.Command)
+	image := ""
+	if err == nil && req.Image != nil {
+		image, err = s.runner.SetImage(r.Context(), kind, id, *req.Image)
+	} else if err == nil {
+		image, err = s.runner.Image(r.Context(), kind, id)
+	}
 	switch {
 	case err == nil:
-		writeJSON(w, http.StatusOK, map[string]string{"command": cmd})
+		writeJSON(w, http.StatusOK, map[string]string{"command": cmd, "image": image})
 	case errors.As(err, &ie):
 		writeError(w, http.StatusBadRequest, ie.Msg)
 	case errors.Is(err, database.ErrNotFound):
@@ -163,6 +183,10 @@ func (s *Server) handleRun(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusOK, run)
 	case errors.Is(err, runner.ErrNoCommand):
 		writeError(w, http.StatusBadRequest, "No command configured and nothing detected for this project. Enter a command first.")
+	case errors.Is(err, runner.ErrDockerMissing):
+		writeError(w, http.StatusBadRequest, "Docker is not installed or not on PATH. Install Docker or clear the Docker image field.")
+	case errors.Is(err, runner.ErrDockerPath):
+		writeError(w, http.StatusBadRequest, "This project's path contains a comma, which Docker mounts do not support. Clear the Docker image field.")
 	case errors.Is(err, runner.ErrBusy):
 		writeError(w, http.StatusConflict, "This command is already running for this project.")
 	case errors.Is(err, database.ErrNotFound):
