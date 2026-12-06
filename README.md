@@ -42,6 +42,7 @@ Open http://127.0.0.1:8080, add a project directory, and click **Run tests**.
 - **Code quality** — run the project's linter (golangci-lint, ESLint, Ruff, Clippy, Checkstyle, PHPStan, RuboCop, ShellCheck, ...) with one click and see every issue with its file, line, severity and rule.
 - **Security** — scan dependencies for known vulnerabilities and code for hardcoded secrets with [Trivy](https://trivy.dev); findings listed by severity with CVE, package and fixed version.
 - **Docker mode** — run any of the three command panels inside a Docker image instead of on your machine, so the linter or scanner needs no local install.
+- **Docker page** — scan every Dockerfile in your projects, the images they are built from, or any image or Dockerfile you name, for misconfigurations and vulnerabilities, sorted by severity.
 - **Stress testing** — load a local URL with up to 100 virtual users and see requests per second, average and P95 latency, failure rate and per-second charts. Built in; nothing to install.
 
 ## Requirements
@@ -100,8 +101,9 @@ Flags override environment variables. The user config dir is `~/.config` on Linu
 4. In **Tests**, click **Run tests**. If Heph detected a build tool, leaving the command field empty uses the detected command; otherwise type the command, e.g. `go test ./...`. The page shows the result when the command finishes.
 5. In **Code quality**, click **Run checks** to run the detected linter (or type your own command). Issues are listed by file and line above the raw output.
 6. In **Security**, click **Run scan** to run Trivy (install it first). Vulnerable packages and found secrets are listed most severe first. The first scan downloads Trivy's vulnerability database and needs internet.
-7. In **Stress testing**, start your app, enter its URL (e.g. `http://localhost:8080/`), set virtual users and duration and click **Start test**. Results update every second; **Stop** ends the test early. Only localhost and private network addresses are accepted.
-8. **Remove registration** on the details page deletes the record from Heph only. The directory is never modified.
+7. Open **Docker** in the sidebar and click **Scan project Dockerfiles**, or **Scan other…** to scan one image or Dockerfile. See [Docker page](#docker-page).
+8. In **Stress testing**, start your app, enter its URL (e.g. `http://localhost:8080/`), set virtual users and duration and click **Start test**. Results update every second; **Stop** ends the test early. Only localhost and private network addresses are accepted.
+9. **Remove registration** on the details page deletes the record from Heph only. The directory is never modified.
 
 ### Language detection
 
@@ -190,6 +192,16 @@ The command is the same as without Docker; the image's own entrypoint is cleared
 - On Linux, files a container creates in your project are owned by the image's user (usually root). Docker Desktop on Windows and macOS does not do this.
 - Project paths containing a comma cannot be mounted.
 
+### Docker page
+
+The **Docker** page scans Docker artifacts with [Trivy](https://trivy.dev), which must be installed on the machine running Heph. It is separate from the project pages and lists everything in one table sorted by severity.
+
+- **Scan project Dockerfiles** looks for Dockerfiles (`Dockerfile`, `Dockerfile.*`, `*.dockerfile`, `Containerfile`) in every registered project. It checks them for misconfigurations (for example running as root) with `trivy config`, then scans each distinct base image from their `FROM` lines with `trivy image`. Build stages, `scratch` and images given through build arguments (`FROM $BASE`) cannot be resolved without building and are skipped. At most 30 images are scanned per run.
+- **Scan other…** scans one image by name (a local image from your Docker or a registry image), or one Dockerfile or a folder by absolute path.
+- Scans run one after another in the background. The first one downloads Trivy's vulnerability database; each registry image is downloaded by Trivy (layers, not run). **Stop** cancels the current scan.
+- The latest result per target is stored; scanning a target again replaces it. **Remove** deletes a result from Heph only.
+- Heph never builds or runs images or Dockerfiles.
+
 ## REST API
 
 | Method | Path | Description |
@@ -204,6 +216,12 @@ The command is the same as without Docker; the image's own entrypoint is cleared
 | PUT | `/api/projects/{id}/commands/{kind}` | Save the command (and optionally `image`) for `test`, `lint` or `security`; empty clears it |
 | POST | `/api/projects/{id}/runs/{kind}` | Run `test`, `lint` or `security` and respond when finished → 200 / 400 / 404 / 409 |
 | GET | `/api/projects/{id}/runs/{kind}/latest` | Most recent run of that kind → 200 / 404 |
+| GET | `/api/docker/scans` | Latest result per scanned Docker target |
+| GET | `/api/docker/status` | Progress of the running Docker scan |
+| POST | `/api/docker/scan-projects` | Scan Dockerfiles and base images of all projects → 202 / 400 / 409 |
+| POST | `/api/docker/scan` | Scan one target `{"kind": "image" or "dockerfile", "target": "..."}` → 202 / 400 / 409 |
+| POST | `/api/docker/stop` | Stop the running Docker scan → 204 / 409 |
+| DELETE | `/api/docker/scans/{id}` | Remove a stored result → 204 / 404 |
 | POST | `/api/projects/{id}/stress` | Start a stress test `{"url": "http://localhost:8080/", "vus": 10, "durationS": 30}` → 202 / 400 / 409 |
 | POST | `/api/projects/{id}/stress/stop` | Stop the running stress test → 204 / 409 |
 | GET | `/api/projects/{id}/stress` | Running test with live results, or the latest stored one → 200 / 404 |
@@ -231,6 +249,7 @@ internal/projects    path validation and registration service
 internal/languages   language definitions, directory scanner, background analyzer
 internal/runner      command execution, test/lint/security detection, report, lint and Trivy output parsing
 internal/stress      HTTP load generator and stress test manager
+internal/dockerscan  Dockerfile and image scanning with Trivy
 internal/server      routing, middleware, API and page handlers
 web/                 embedded templates/ and static/
 ```
@@ -249,6 +268,8 @@ web/                 embedded templates/ and static/
 | Code quality shows output but no issue list | The linter's output format isn't recognized, or it reported paths outside the project. Use the suggested command (it selects a supported format). |
 | Security scan fails on first run | Trivy downloads its vulnerability database (tens of MB) on first use and needs internet. Run `trivy fs .` once in a terminal to see the error. |
 | Security shows output but no findings list | Only Trivy's JSON output is parsed. Keep `--format json` in the command; other audit tools show raw output. |
+| Docker page: "Trivy is not installed" | Install Trivy and make sure `trivy` works in a terminal, then restart Heph so it sees the new PATH. |
+| Docker page: an image shows an error | Trivy could not read the image. Check the name and tag, that you are online for registry images, and that the Docker daemon is running for local ones. |
 | "Docker is not running" | Start Docker Desktop or the Docker service, then run again. |
 | "Docker could not find that image" | Check the image name and tag, and that you are online for the first pull. |
 | `golangci-lint` not found | Install it, or use the **go vet** chip, which needs only Go. |

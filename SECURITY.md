@@ -29,6 +29,11 @@ judging whether something is a vulnerability:
   mounted at `/work` (read-only for security scans). A container is not a
   full sandbox: tests still run the project's own code with access to that
   directory and the network.
+- The **Docker page** runs `trivy` on registered project directories, on paths
+  you enter, and on image names you enter. It never builds or runs images or
+  Dockerfiles. Entered paths are only read by Trivy, and findings, not file
+  contents, are shown. Image names are validated so they cannot be read as
+  options.
 - **Stress tests** only target loopback and private network addresses and
   never follow redirects. A way to aim a stress test at a public address
   **is** a vulnerability.

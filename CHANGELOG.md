@@ -9,6 +9,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **Docker page** (sidebar → Docker), separate from the project workspace, with
+  all Docker findings in one list sorted by severity and counts per severity.
+  - **Scan project Dockerfiles** checks every Dockerfile under the registered
+    projects for misconfigurations (`trivy config`) and scans the images they
+    are built from (`FROM`, deduplicated, at most 30 per run) for known
+    vulnerabilities (`trivy image`). Build stages, `scratch` and images given
+    through build arguments are skipped.
+  - **Scan other…** opens a dialog to scan one image by name (local or
+    registry) or one Dockerfile or folder by absolute path.
+  - Scans run in the background one after another, show progress, and can be
+    stopped. The latest result per target is kept; targets can be removed.
+- API: `GET /docker`, `GET /api/docker/status`, `GET /api/docker/scans`,
+  `POST /api/docker/scan-projects`, `POST /api/docker/scan`,
+  `POST /api/docker/stop`, `DELETE /api/docker/scans/{id}`.
 - Run tests, code quality checks and security scans inside Docker: each panel
   has an optional **Docker image** field. With an image set, Heph runs
   `docker run` with the project mounted at `/work`, so the tool does not have
@@ -24,7 +38,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Upgrade notes
 
-- The database gains three columns (one per run kind) on first start.
+- The database gains three columns (one per run kind) and a `docker_scans`
+  table on first start.
+- The Docker page needs Trivy on the machine running Heph.
 
 ## [0.6.4] - 2026-12-01
 
