@@ -87,6 +87,19 @@ var migrations = []string{
 	`ALTER TABLE projects ADD COLUMN test_image TEXT NOT NULL DEFAULT '';`,
 	`ALTER TABLE projects ADD COLUMN lint_image TEXT NOT NULL DEFAULT '';`,
 	`ALTER TABLE projects ADD COLUMN security_image TEXT NOT NULL DEFAULT '';`,
+	`CREATE TABLE docker_scans (
+		id          INTEGER PRIMARY KEY AUTOINCREMENT,
+		kind        TEXT    NOT NULL,
+		target      TEXT    NOT NULL,
+		origin      TEXT    NOT NULL DEFAULT '',
+		project_id  INTEGER REFERENCES projects(id) ON DELETE CASCADE,
+		status      TEXT    NOT NULL,
+		error       TEXT    NOT NULL DEFAULT '',
+		started_at  TEXT    NOT NULL,
+		duration_ms INTEGER NOT NULL,
+		summary     TEXT    NOT NULL DEFAULT '',
+		UNIQUE (kind, target)
+	);`,
 }
 
 // Open opens (creating if necessary) the database at path and applies migrations.

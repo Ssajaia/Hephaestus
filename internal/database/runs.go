@@ -296,6 +296,7 @@ type LintIssue struct {
 const (
 	FindingVulnerability = "vulnerability"
 	FindingSecret        = "secret"
+	FindingMisconfig     = "misconfig" // Dockerfile or infrastructure misconfiguration
 )
 
 // SecuritySummary is the structured result of a security scan.
@@ -324,4 +325,5 @@ type SecurityFinding struct {
 	Fixed     string `json:"fixed,omitempty"`
 	Line      int    `json:"line,omitempty"`
 	URL       string `json:"url,omitempty"`
+	Detail    string `json:"detail,omitempty"` // misconfiguration: how to fix it
 }
