@@ -13,6 +13,7 @@ import (
 
 	"github.com/ssajaia/hephaestus/internal/config"
 	"github.com/ssajaia/hephaestus/internal/database"
+	"github.com/ssajaia/hephaestus/internal/dockerscan"
 	"github.com/ssajaia/hephaestus/internal/languages"
 	"github.com/ssajaia/hephaestus/internal/projects"
 	"github.com/ssajaia/hephaestus/internal/runner"
@@ -57,7 +58,10 @@ func run() error {
 	load := stress.NewManager(db, log)
 	defer load.Close() // runs before db.Close: saves a running test as stopped
 
-	srv, err := server.New(projects.NewService(db), analyzer, runner.NewService(db, 0), load, log, cfg.IsLoopback())
+	scans := dockerscan.NewManager(db, log)
+	defer scans.Close() // runs before db.Close: stops a running scan first
+
+	srv, err := server.New(projects.NewService(db), analyzer, runner.NewService(db, 0), load, scans, log, cfg.IsLoopback())
 	if err != nil {
 		return err
 	}

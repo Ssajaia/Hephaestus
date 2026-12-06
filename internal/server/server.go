@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/ssajaia/hephaestus/internal/database"
+	"github.com/ssajaia/hephaestus/internal/dockerscan"
 	"github.com/ssajaia/hephaestus/internal/languages"
 	"github.com/ssajaia/hephaestus/internal/projects"
 	"github.com/ssajaia/hephaestus/internal/runner"
@@ -28,6 +29,7 @@ type Server struct {
 	analyzer *languages.Analyzer
 	runner   *runner.Service
 	stress   *stress.Manager
+	docker   *dockerscan.Manager
 	pages    map[string]*template.Template
 	log      *slog.Logger
 	loopback bool
@@ -36,12 +38,12 @@ type Server struct {
 
 // New builds a Server. loopbackOnly enables Host-header checks that protect a
 // locally bound instance against DNS-rebinding attacks.
-func New(svc *projects.Service, analyzer *languages.Analyzer, runs *runner.Service, load *stress.Manager, log *slog.Logger, loopbackOnly bool) (*Server, error) {
+func New(svc *projects.Service, analyzer *languages.Analyzer, runs *runner.Service, load *stress.Manager, scans *dockerscan.Manager, log *slog.Logger, loopbackOnly bool) (*Server, error) {
 	pages, err := parseTemplates()
 	if err != nil {
 		return nil, err
 	}
-	s := &Server{projects: svc, analyzer: analyzer, runner: runs, stress: load, pages: pages, log: log, loopback: loopbackOnly}
+	s := &Server{projects: svc, analyzer: analyzer, runner: runs, stress: load, docker: scans, pages: pages, log: log, loopback: loopbackOnly}
 	s.handler = s.routes()
 	return s, nil
 }
@@ -72,6 +74,13 @@ func (s *Server) routes() http.Handler {
 	mux.HandleFunc("PUT /api/projects/{id}/commands/{kind}", s.handleSetCommand)
 	mux.HandleFunc("POST /api/projects/{id}/runs/{kind}", s.handleRun)
 	mux.HandleFunc("GET /api/projects/{id}/runs/{kind}/latest", s.handleLatestRun)
+	mux.HandleFunc("GET /docker", s.handleDockerPage)
+	mux.HandleFunc("GET /api/docker/status", s.handleDockerStatus)
+	mux.HandleFunc("GET /api/docker/scans", s.handleDockerScans)
+	mux.HandleFunc("POST /api/docker/scan-projects", s.handleDockerScanProjects)
+	mux.HandleFunc("POST /api/docker/scan", s.handleDockerScan)
+	mux.HandleFunc("POST /api/docker/stop", s.handleDockerStop)
+	mux.HandleFunc("DELETE /api/docker/scans/{id}", s.handleDockerDelete)
 	mux.HandleFunc("GET /api/projects/{id}/stress", s.handleStressStatus)
 	mux.HandleFunc("POST /api/projects/{id}/stress", s.handleStartStress)
 	mux.HandleFunc("POST /api/projects/{id}/stress/stop", s.handleStopStress)
@@ -101,7 +110,7 @@ func parseTemplates() (map[string]*template.Template, error) {
 		},
 	}
 	pages := map[string]*template.Template{}
-	for _, name := range []string{"dashboard", "projects", "project", "error"} {
+	for _, name := range []string{"dashboard", "projects", "project", "docker", "error"} {
 		t, err := template.New("layout.html").Funcs(funcs).ParseFS(web.FS,
 			"templates/layout.html", "templates/"+name+".html")
 		if err != nil {

@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/ssajaia/hephaestus/internal/database"
+	"github.com/ssajaia/hephaestus/internal/dockerscan"
 	"github.com/ssajaia/hephaestus/internal/languages"
 	"github.com/ssajaia/hephaestus/internal/projects"
 	"github.com/ssajaia/hephaestus/internal/runner"
@@ -32,7 +33,9 @@ func newTestServer(t *testing.T) *Server {
 	t.Cleanup(analyzer.Close) // runs before db.Close
 	load := stress.NewManager(db, log)
 	t.Cleanup(load.Close)
-	s, err := New(projects.NewService(db), analyzer, runner.NewService(db, 30*time.Second), load, log, true)
+	scans := dockerscan.NewManager(db, log)
+	t.Cleanup(scans.Close)
+	s, err := New(projects.NewService(db), analyzer, runner.NewService(db, 30*time.Second), load, scans, log, true)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -572,5 +575,39 @@ func TestImageSetting(t *testing.T) {
 	rec = do(t, s, "PUT", url, `{"command":"ruff check src","image":""}`)
 	if !strings.Contains(rec.Body.String(), `"image":""`) {
 		t.Fatalf("clear image: %s", rec.Body)
+	}
+}
+
+func TestDockerPageAndAPI(t *testing.T) {
+	s := newTestServer(t)
+	page := do(t, s, "GET", "/docker", "")
+	if page.Code != http.StatusOK {
+		t.Fatalf("page: %d", page.Code)
+	}
+	for _, want := range []string{"data-docker-projects", "data-docker-open", `href="/docker"`, "docker-dialog"} {
+		if !strings.Contains(page.Body.String(), want) {
+			t.Errorf("page missing %q", want)
+		}
+	}
+	if rec := do(t, s, "GET", "/api/docker/scans", ""); rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), `"scans":[]`) {
+		t.Fatalf("scans: %d %s", rec.Code, rec.Body)
+	}
+	if rec := do(t, s, "GET", "/api/docker/status", ""); !strings.Contains(rec.Body.String(), `"running":false`) {
+		t.Fatalf("status: %s", rec.Body)
+	}
+	if rec := do(t, s, "POST", "/api/docker/stop", ""); rec.Code != http.StatusConflict {
+		t.Fatalf("stop: %d", rec.Code)
+	}
+	if rec := do(t, s, "DELETE", "/api/docker/scans/99", ""); rec.Code != http.StatusNotFound {
+		t.Fatalf("delete: %d", rec.Code)
+	}
+	if rec := do(t, s, "DELETE", "/api/docker/scans/x", ""); rec.Code != http.StatusBadRequest {
+		t.Fatalf("delete bad id: %d", rec.Code)
+	}
+	if rec := do(t, s, "POST", "/api/docker/scan", `{"kind":"image","target":"--privileged"}`); rec.Code != http.StatusBadRequest {
+		t.Fatalf("bad image: %d", rec.Code)
+	}
+	if rec := do(t, s, "POST", "/api/docker/scan", `{"kind":"image"`); rec.Code != http.StatusBadRequest {
+		t.Fatalf("bad json: %d", rec.Code)
 	}
 }
