@@ -1,0 +1,60 @@
+{{define "content"}}
+<header class="page-head">
+  <h1>Docker</h1>
+  <div class="head-actions">
+    <button class="btn primary" type="button" data-docker-projects>Scan project Dockerfiles</button>
+    <button class="btn" type="button" data-docker-open>Scan other…</button>
+  </div>
+</header>
+<p class="form-error" id="docker-error" role="alert" hidden></p>
+
+<section class="panel" id="docker-progress" hidden>
+  <div class="progress-row">
+    <span class="spinner" aria-hidden="true"></span>
+    <span data-progress-text></span>
+    <button class="btn danger" type="button" data-docker-stop>Stop</button>
+  </div>
+</section>
+
+<section class="panel" id="docker-summary" hidden>
+  <div class="panel-head"><h2>Findings by severity</h2><span class="muted" data-summary-total></span></div>
+  <div class="sev-summary" data-summary></div>
+</section>
+
+<section class="panel" id="docker-targets">
+  <div class="panel-head"><h2>Scanned</h2><span class="muted" data-targets-count></span></div>
+  <div class="empty" data-empty>
+    <p class="empty-title">Nothing scanned yet</p>
+    <p class="muted">“Scan project Dockerfiles” checks every Dockerfile in your registered projects and the images they are built from. “Scan other…” scans one image or Dockerfile.</p>
+    <p class="muted">Requires <a href="https://trivy.dev" target="_blank" rel="noopener noreferrer">Trivy</a> on this machine. The first scan downloads its vulnerability database.</p>
+  </div>
+  <table class="table" data-targets hidden>
+    <thead><tr><th>Target</th><th>Result</th><th>Scanned</th><th></th></tr></thead>
+    <tbody></tbody>
+  </table>
+</section>
+
+<section class="panel" id="docker-findings" hidden>
+  <div class="panel-head"><h2>Findings</h2><span class="muted">most severe first</span></div>
+  <ul class="console-issues finding-list" data-findings></ul>
+  <div class="more-row"><button class="btn" type="button" data-more hidden>Show more</button></div>
+</section>
+
+<dialog id="docker-dialog" aria-labelledby="docker-dialog-title">
+  <form method="dialog" class="form" novalidate>
+    <h2 id="docker-dialog-title">Scan other</h2>
+    <fieldset class="choice">
+      <label><input type="radio" name="kind" value="image" checked> Docker image</label>
+      <label><input type="radio" name="kind" value="dockerfile"> Dockerfile or folder</label>
+    </fieldset>
+    <label for="docker-target" data-target-label>Image name</label>
+    <input id="docker-target" name="target" type="text" class="mono" placeholder="nginx:latest" autocomplete="off" spellcheck="false">
+    <p class="hint" data-target-hint>A local or registry image, e.g. <span class="mono">nginx:latest</span> or <span class="mono">ghcr.io/owner/app:1.2</span>.</p>
+    <p class="form-error" role="alert" hidden></p>
+    <div class="dialog-actions">
+      <button class="btn" type="button" data-dialog-cancel>Cancel</button>
+      <button class="btn primary" type="submit" value="scan">Scan</button>
+    </div>
+  </form>
+</dialog>
+{{end}}

@@ -299,10 +299,231 @@ function initStressPanel() {
   poll();
 }
 
+const SEV_RANK = { critical: 0, high: 1, medium: 2, low: 3, unknown: 4 };
+
+function el(tag, cls, text) {
+  const e = document.createElement(tag);
+  if (cls) e.className = cls;
+  if (text !== undefined) e.textContent = text;
+  return e;
+}
+
+// link returns an anchor for http(s) URLs only; scanner output is untrusted.
+function link(url, text) {
+  if (!/^https?:\/\//i.test(url || "")) return el("span", "", text);
+  const a = el("a", "", text);
+  a.href = url;
+  a.target = "_blank";
+  a.rel = "noopener noreferrer";
+  return a;
+}
+
+function initDockerPage() {
+  const projectsBtn = document.querySelector("[data-docker-projects]");
+  if (!projectsBtn) return;
+  const openBtn = document.querySelector("[data-docker-open]");
+  const errorEl = document.getElementById("docker-error");
+  const progress = document.getElementById("docker-progress");
+  const summary = document.getElementById("docker-summary");
+  const targetsTable = document.querySelector("[data-targets]");
+  const empty = document.querySelector("[data-empty]");
+  const findingsPanel = document.getElementById("docker-findings");
+  const findingsList = document.querySelector("[data-findings]");
+  const moreBtn = document.querySelector("[data-more]");
+  const dialog = document.getElementById("docker-dialog");
+  const dForm = dialog.querySelector("form");
+  const dError = dialog.querySelector(".form-error");
+  const PAGE = 200;
+  let findings = [];
+  let shown = PAGE;
+  let timer = null;
+  let wasRunning = false;
+  let lastDone = -1;
+
+  const sevCounts = (sum) => ["critical", "high", "medium", "low", "unknown"].map((k) => [k, sum[k] || 0]);
+
+  const renderFinding = (item) => {
+    const { f, scan } = item;
+    const li = el("li");
+    li.append(el("span", `sev-badge sev-${f.severity}`, f.severity));
+    const main = el("div", "finding-main");
+    const meta = el("span", "finding-meta");
+    if (f.kind === "vulnerability") {
+      main.append(el("b", "", `${f.package} ${f.installed}`), " ", link(f.url, f.id));
+      if (f.title) main.append(` — ${f.title}`);
+      meta.textContent = `${f.fixed ? `fixed in ${f.fixed}` : "no fix yet"} · image ${scan.target}`;
+    } else {
+      main.append(el("span", "mono", f.line ? `${f.target}:${f.line}` : f.target), " ", f.title || "");
+      const where = scan.origin === "manual" ? scan.target : scan.origin;
+      meta.append(link(f.url, f.id), ` · ${where}${f.detail ? ` · ${f.detail}` : ""}`);
+    }
+    main.append(meta);
+    li.append(main);
+    return li;
+  };
+
+  const renderFindings = () => {
+    findingsList.replaceChildren(...findings.slice(0, shown).map(renderFinding));
+    moreBtn.hidden = shown >= findings.length;
+    moreBtn.textContent = `Show more (${findings.length - shown} left)`;
+  };
+
+  const render = (scans) => {
+    empty.hidden = scans.length > 0;
+    targetsTable.hidden = scans.length === 0;
+    document.querySelector("[data-targets-count]").textContent = scans.length ? `${scans.length} target${scans.length === 1 ? "" : "s"}` : "";
+    const totals = { critical: 0, high: 0, medium: 0, low: 0, unknown: 0 };
+    findings = [];
+    const rows = scans.map((scan) => {
+      const tr = el("tr");
+      const t = el("td");
+      t.append(el("span", "mono target-ref", scan.target), el("span", "target-sub", `${scan.kind === "image" ? "Image" : "Dockerfiles"} · ${scan.origin}`));
+      const r = el("td");
+      if (scan.summary) {
+        for (const [k, n] of sevCounts(scan.summary)) totals[k] += n;
+        for (const f of scan.summary.findings) findings.push({ f, scan });
+        const parts = sevCounts(scan.summary).filter(([, n]) => n > 0).map(([k, n]) => `${n} ${k}`);
+        r.append(parts.length ? parts.join(" · ") : el("span", "badge ok", "no findings"));
+      } else {
+        r.append(el("span", "target-error", scan.error || "Scan failed"));
+      }
+      const when = el("td", "nowrap muted", new Date(scan.startedAt).toLocaleString());
+      const act = el("td", "right");
+      const rm = el("button", "btn danger", "Remove");
+      rm.type = "button";
+      rm.addEventListener("click", async () => {
+        try {
+          await apiRequest("DELETE", `/api/docker/scans/${scan.id}`);
+          loadScans();
+        } catch (err) {
+          showError(errorEl, err.message);
+        }
+      });
+      act.append(rm);
+      tr.append(t, r, when, act);
+      return tr;
+    });
+    targetsTable.querySelector("tbody").replaceChildren(...rows);
+
+    findings.sort((a, b) => (SEV_RANK[a.f.severity] ?? 9) - (SEV_RANK[b.f.severity] ?? 9));
+    const total = findings.length;
+    summary.hidden = scans.length === 0;
+    document.querySelector("[data-summary-total]").textContent = `${total} total`;
+    document.querySelector("[data-summary]").replaceChildren(
+      ...sevCounts(totals).map(([k, n]) => {
+        const box = el("div", `sev-count ${k}`);
+        box.append(el("b", "", String(n)), el("span", "", k));
+        return box;
+      }),
+    );
+    findingsPanel.hidden = total === 0;
+    shown = PAGE;
+    renderFindings();
+  };
+
+  const loadScans = async () => {
+    try {
+      render((await apiRequest("GET", "/api/docker/scans")).scans);
+    } catch (err) {
+      showError(errorEl, err.message);
+    }
+  };
+
+  const poll = async () => {
+    clearTimeout(timer);
+    try {
+      const st = await apiRequest("GET", "/api/docker/status");
+      progress.hidden = !st.running;
+      projectsBtn.disabled = openBtn.disabled = st.running;
+      if (st.running) {
+        wasRunning = true;
+        progress.querySelector("[data-progress-text]").textContent =
+          `Scanning ${Math.min(st.done + 1, st.total)} of ${st.total}: ${st.current}`;
+        if (st.done !== lastDone) {
+          lastDone = st.done;
+          await loadScans();
+        }
+        timer = setTimeout(poll, 1000);
+      } else if (wasRunning) {
+        wasRunning = false;
+        lastDone = -1;
+        await loadScans();
+      }
+    } catch (err) {
+      showError(errorEl, err.message);
+      timer = setTimeout(poll, 2000);
+    }
+  };
+
+  const start = async (url, body, errTarget) => {
+    showError(errTarget, "");
+    try {
+      await apiRequest("POST", url, body);
+      wasRunning = true; // a fast scan may end before the next poll sees it running
+      return true;
+    } catch (err) {
+      showError(errTarget, err.message);
+      return false;
+    } finally {
+      poll();
+    }
+  };
+
+  projectsBtn.addEventListener("click", () => start("/api/docker/scan-projects", undefined, errorEl));
+  document.querySelector("[data-docker-stop]").addEventListener("click", async () => {
+    try {
+      await apiRequest("POST", "/api/docker/stop");
+    } catch (err) {
+      showError(errorEl, err.message);
+    }
+    poll();
+  });
+  moreBtn.addEventListener("click", () => {
+    shown += PAGE;
+    renderFindings();
+  });
+
+  const input = dForm.elements.target;
+  const kindText = {
+    image: ["Image name", "nginx:latest", "A local or registry image, e.g. nginx:latest or ghcr.io/owner/app:1.2."],
+    dockerfile: ["Path to a Dockerfile or folder", "/home/you/code/app/Dockerfile", "An absolute path on this machine. A folder is searched for Dockerfiles."],
+  };
+  const updateKind = () => {
+    const [label, placeholder, hint] = kindText[dForm.elements.kind.value];
+    dialog.querySelector("[data-target-label]").textContent = label;
+    dialog.querySelector("[data-target-hint]").textContent = hint;
+    input.placeholder = placeholder;
+  };
+  dForm.querySelectorAll("input[name=kind]").forEach((r) => r.addEventListener("change", updateKind));
+  openBtn.addEventListener("click", () => {
+    showError(dError, "");
+    dialog.showModal();
+    input.focus();
+  });
+  dialog.querySelector("[data-dialog-cancel]").addEventListener("click", () => dialog.close());
+  dForm.addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const target = input.value.trim();
+    if (!target) {
+      showError(dError, "Enter an image name or a path.");
+      return;
+    }
+    if (await start("/api/docker/scan", { kind: dForm.elements.kind.value, target }, dError)) {
+      input.value = "";
+      dialog.close();
+    }
+  });
+  updateKind();
+
+  loadScans();
+  poll();
+}
+
 document.addEventListener("DOMContentLoaded", () => {
   initAddForm();
   initRemoveButtons();
   initLanguages();
   document.querySelectorAll("[data-run-panel]").forEach(initRunPanel);
   initStressPanel();
+  initDockerPage();
 });
