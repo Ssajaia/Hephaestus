@@ -172,7 +172,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Tests for configuration, database, project registration and HTTP handlers.
 - GitHub Actions workflow building and testing on Linux, Windows and macOS.
 
-[Unreleased]: https://github.com/Ssajaia/Hephaestus/compare/v0.6.4...HEAD
+[0.6.5]: https://github.com/Ssajaia/Hephaestus/compare/v0.6.4...HEAD
 [0.6.4]: https://github.com/Ssajaia/Hephaestus/compare/v0.4.0...v0.6.4
 [0.4.0]: https://github.com/Ssajaia/Hephaestus/compare/v0.3.0...v0.4.0
 [0.3.0]: https://github.com/Ssajaia/Hephaestus/compare/v0.2.0...v0.3.0
