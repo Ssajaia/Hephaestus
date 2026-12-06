@@ -114,3 +114,22 @@ func TestServiceSecurityRun(t *testing.T) {
 		t.Fatalf("latest = %+v %v %v", latest, found, err)
 	}
 }
+
+func TestParseTrivyReportMisconfigsAndFilter(t *testing.T) {
+	const rep = `{"Results":[
+	  {"Target":"Dockerfile","Misconfigurations":[
+	    {"ID":"DS002","AVDID":"AVD-DS-0002","Title":"Image user should not be root","Resolution":"Add USER","Severity":"HIGH","PrimaryURL":"https://avd.aquasec.com/x","CauseMetadata":{"StartLine":7}}]},
+	  {"Target":"deploy/main.tf","Misconfigurations":[{"ID":"AVD-AWS-1","Title":"tf","Severity":"CRITICAL"}]}]}`
+	all := ParseTrivyJSON(rep)
+	if all == nil || all.Total() != 2 || all.Findings[0].Severity != "critical" {
+		t.Fatalf("all = %+v", all)
+	}
+	only := ParseTrivyReport(rep, func(target string) bool { return target == "Dockerfile" })
+	if only.Total() != 1 || only.High != 1 {
+		t.Fatalf("filtered = %+v", only)
+	}
+	f := only.Findings[0]
+	if f.Kind != database.FindingMisconfig || f.ID != "AVD-DS-0002" || f.Line != 7 || f.Detail != "Add USER" || f.URL == "" {
+		t.Fatalf("finding = %+v", f)
+	}
+}
