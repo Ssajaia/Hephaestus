@@ -42,6 +42,7 @@ Open http://127.0.0.1:8080, add a project directory, and click **Run tests**.
 - **Code quality** — run the project's linter (golangci-lint, ESLint, Ruff, Clippy, Checkstyle, PHPStan, RuboCop, ShellCheck, ...) with one click and see every issue with its file, line, severity and rule.
 - **Security** — scan dependencies for known vulnerabilities and code for hardcoded secrets with [Trivy](https://trivy.dev); findings listed by severity with CVE, package and fixed version.
 - **Docker mode** — run any of the three command panels inside a Docker image instead of on your machine, so the linter or scanner needs no local install.
+- **Runs and history** — test, lint and security runs go to the background with a **Stop** button; the last 20 runs per kind (and stress tests) stay available.
 - **Docker page** — scan every Dockerfile in your projects, the images they are built from, or any image or Dockerfile you name, for misconfigurations and vulnerabilities, sorted by severity.
 - **Stress testing** — load a local URL with up to 100 virtual users and see requests per second, average and P95 latency, failure rate and per-second charts. Built in; nothing to install.
 
@@ -162,7 +163,7 @@ Recognized output shapes: `file:line:col: message` (go vet, golangci-lint, Ruff,
 
 ### Security scan detection
 
-Trivy is always suggested first: it reads the lockfiles of Go, npm/Yarn/pnpm, Python, Rust, Java (Maven/Gradle), .NET, PHP and Ruby projects and also finds secrets in source files. The command uses `--exit-code 1`, so a scan with findings shows **FINDINGS**, and JSON output, so Heph can list them. The native audit tools below are suggested as alternatives; their output is shown as-is, without a findings list.
+Trivy is suggested first, followed by Grype and OSV-Scanner. Heph detects which format the output has (Trivy, Grype or OSV JSON), so any of them can be used. Grype and OSV-Scanner have their own databases, so you are not tied to one vendor. Trivy: it reads the lockfiles of Go, npm/Yarn/pnpm, Python, Rust, Java (Maven/Gradle), .NET, PHP and Ruby projects and also finds secrets in source files. The command uses `--exit-code 1`, so a scan with findings shows **FINDINGS**, and JSON output, so Heph can list them. The native audit tools below are suggested as alternatives; their output is shown as-is, without a findings list.
 
 | Found in project root | Alternative command |
 |---|---|
@@ -198,7 +199,7 @@ The **Docker** page scans Docker artifacts with [Trivy](https://trivy.dev), whic
 
 - **Scan project Dockerfiles** looks for Dockerfiles (`Dockerfile`, `Dockerfile.*`, `*.dockerfile`, `Containerfile`) in every registered project. It checks them for misconfigurations (for example running as root) with `trivy config`, then scans each distinct base image from their `FROM` lines with `trivy image`. Build stages, `scratch` and images given through build arguments (`FROM $BASE`) cannot be resolved without building and are skipped. At most 30 images are scanned per run.
 - **Scan other…** scans one image by name (a local image from your Docker or a registry image), or one Dockerfile or a folder by absolute path.
-- Scans run one after another in the background. The first one downloads Trivy's vulnerability database; each registry image is downloaded by Trivy (layers, not run). **Stop** cancels the current scan.
+- Scans run one after another in the background. The first one downloads Trivy's vulnerability database; each registry image is downloaded by Trivy (layers, not run). **Stop** cancels the current scan. The scanner choice (Trivy or Grype) applies to images; Grype does not check Dockerfiles.
 - The latest result per target is stored; scanning a target again replaces it. **Remove** deletes a result from Heph only.
 - Heph never builds or runs images or Dockerfiles.
 
@@ -214,8 +215,14 @@ The **Docker** page scans Docker artifacts with [Trivy](https://trivy.dev), whic
 | GET | `/api/projects/{id}/languages` | Language statistics and analysis status |
 | POST | `/api/projects/{id}/languages/scan` | Start a rescan in the background → 202 |
 | PUT | `/api/projects/{id}/commands/{kind}` | Save the command (and optionally `image`) for `test`, `lint` or `security`; empty clears it |
-| POST | `/api/projects/{id}/runs/{kind}` | Run `test`, `lint` or `security` and respond when finished → 200 / 400 / 404 / 409 |
+| POST | `/api/projects/{id}/runs/{kind}` | Start a `test`, `lint` or `security` run in the background → 202 / 400 / 404 / 409 |
+| GET | `/api/projects/{id}/runs/{kind}` | History, newest first (last 20, without output) → 200 |
 | GET | `/api/projects/{id}/runs/{kind}/latest` | Most recent run of that kind → 200 / 404 |
+| GET | `/api/projects/{id}/runs/{kind}/status` | `{running, startedAt, command}` → 200 |
+| POST | `/api/projects/{id}/runs/{kind}/stop` | Stop the running run; it is saved as `stopped` → 200 / 409 |
+| GET | `/api/projects/{id}/runs/{kind}/{runId}` | One stored run with its output → 200 / 404 |
+| GET | `/api/projects/{id}/stress/runs` | Stress test history → 200 |
+| GET | `/api/projects/{id}/stress/runs/{runId}` | One stress test with its series → 200 / 404 |
 | GET | `/api/docker/scans` | Latest result per scanned Docker target |
 | GET | `/api/docker/status` | Progress of the running Docker scan |
 | POST | `/api/docker/scan-projects` | Scan Dockerfiles and base images of all projects → 202 / 400 / 409 |
@@ -267,7 +274,7 @@ web/                 embedded templates/ and static/
 | Windows: `python3` not found | Heph suggests `python` on Windows. If you saved `python3`, clear the field or change it. |
 | Code quality shows output but no issue list | The linter's output format isn't recognized, or it reported paths outside the project. Use the suggested command (it selects a supported format). |
 | Security scan fails on first run | Trivy downloads its vulnerability database (tens of MB) on first use and needs internet. Run `trivy fs .` once in a terminal to see the error. |
-| Security shows output but no findings list | Only Trivy's JSON output is parsed. Keep `--format json` in the command; other audit tools show raw output. |
+| Security shows output but no findings list | Only Trivy, Grype and OSV-Scanner JSON output is parsed. Keep JSON output in the command; other audit tools show raw output. |
 | Docker page: "Trivy is not installed" | Install Trivy and make sure `trivy` works in a terminal, then restart Heph so it sees the new PATH. |
 | Docker page: an image shows an error | Trivy could not read the image. Check the name and tag, that you are online for registry images, and that the Docker daemon is running for local ones. |
 | "Docker is not running" | Start Docker Desktop or the Docker service, then run again. |
