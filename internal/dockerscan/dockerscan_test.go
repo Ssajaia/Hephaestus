@@ -111,6 +111,11 @@ esac
 	return logFile
 }
 
+func isMissing(err error, tool string) bool {
+	var mt *MissingToolError
+	return errors.As(err, &mt) && mt.Tool == tool
+}
+
 func newManager(t *testing.T) (*Manager, *database.DB) {
 	t.Helper()
 	db, err := database.Open(filepath.Join(t.TempDir(), "heph.db"))
@@ -139,7 +144,7 @@ func TestScanProjects(t *testing.T) {
 	m, db := newManager(t)
 	ctx := context.Background()
 
-	if err := m.StartProjects(ctx); !errors.Is(err, ErrNothingFound) {
+	if err := m.StartProjects(ctx, ""); !errors.Is(err, ErrNothingFound) {
 		t.Fatalf("no projects: %v", err)
 	}
 	app := t.TempDir()
@@ -152,10 +157,10 @@ func TestScanProjects(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	if err := m.StartProjects(ctx); err != nil {
+	if err := m.StartProjects(ctx, ""); err != nil {
 		t.Fatal(err)
 	}
-	if err := m.StartProjects(ctx); !errors.Is(err, ErrBusy) {
+	if err := m.StartProjects(ctx, ""); !errors.Is(err, ErrBusy) {
 		t.Fatalf("second start: %v", err)
 	}
 	waitIdle(t, m)
@@ -202,14 +207,14 @@ func TestScanTargets(t *testing.T) {
 		{database.DockerKindDockerfile, t.TempDir()}, {"other", "x"},
 	} {
 		var ie *InputError
-		if err := m.StartTarget(bad.kind, bad.ref); !errors.As(err, &ie) {
+		if err := m.StartTarget(bad.kind, bad.ref, ""); !errors.As(err, &ie) {
 			t.Errorf("%v: want InputError, got %v", bad, err)
 		}
 	}
 	notDocker := filepath.Join(t.TempDir(), "main.go")
 	write(t, notDocker, "package main")
 	var ie *InputError
-	if err := m.StartTarget(database.DockerKindDockerfile, notDocker); !errors.As(err, &ie) {
+	if err := m.StartTarget(database.DockerKindDockerfile, notDocker, ""); !errors.As(err, &ie) {
 		t.Errorf("non-Dockerfile accepted: %v", err)
 	}
 
@@ -217,11 +222,11 @@ func TestScanTargets(t *testing.T) {
 	dir := t.TempDir()
 	write(t, filepath.Join(dir, "Dockerfile.dev"), "FROM alpine\n")
 	write(t, filepath.Join(dir, "Dockerfile"), "FROM alpine\n")
-	if err := m.StartTarget(database.DockerKindDockerfile, filepath.Join(dir, "Dockerfile.dev")); err != nil {
+	if err := m.StartTarget(database.DockerKindDockerfile, filepath.Join(dir, "Dockerfile.dev"), ""); err != nil {
 		t.Fatal(err)
 	}
 	waitIdle(t, m)
-	if err := m.StartTarget(database.DockerKindImage, "missing"); err != nil {
+	if err := m.StartTarget(database.DockerKindImage, "missing", ""); err != nil {
 		t.Fatal(err)
 	}
 	waitIdle(t, m)
@@ -251,7 +256,7 @@ func TestStopAndMissingTrivy(t *testing.T) {
 	old := trivyBin
 	trivyBin = "heph-no-such-trivy"
 	m, _ := newManager(t)
-	if err := m.StartTarget(database.DockerKindImage, "alpine"); !errors.Is(err, ErrTrivyMissing) {
+	if err := m.StartTarget(database.DockerKindImage, "alpine", ""); !isMissing(err, "trivy") {
 		t.Fatalf("err = %v, want ErrTrivyMissing", err)
 	}
 	trivyBin = old
@@ -260,7 +265,7 @@ func TestStopAndMissingTrivy(t *testing.T) {
 	if m.Stop() {
 		t.Fatal("Stop with nothing running returned true")
 	}
-	if err := m.StartTarget(database.DockerKindImage, "slow"); err != nil {
+	if err := m.StartTarget(database.DockerKindImage, "slow", ""); err != nil {
 		t.Fatal(err)
 	}
 	time.Sleep(200 * time.Millisecond)
@@ -277,5 +282,72 @@ func TestStopAndMissingTrivy(t *testing.T) {
 	}
 	if scans, _ := m.List(context.Background()); len(scans) != 0 {
 		t.Fatalf("interrupted scan was stored: %+v", scans)
+	}
+}
+
+// fakeGrype installs a stand-in grype that prints one finding for any image
+// and records its arguments.
+func fakeGrype(t *testing.T) (logFile string) {
+	t.Helper()
+	if runtime.GOOS == "windows" {
+		t.Skip("uses a shell script as the grype CLI")
+	}
+	dir := t.TempDir()
+	logFile = filepath.Join(dir, "calls")
+	script := "#!/bin/sh\necho \"$@\" >> '" + logFile + "'\n" +
+		`echo '{"matches":[{"vulnerability":{"id":"CVE-2024-9","severity":"High","fix":{"versions":["2.0"]}},"artifact":{"name":"curl","version":"1.0","locations":[{"path":"/usr/bin/curl"}]}}]}'` + "\n"
+	bin := filepath.Join(dir, "grype")
+	if err := os.WriteFile(bin, []byte(script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	old := grypeBin
+	grypeBin = bin
+	t.Cleanup(func() { grypeBin = old })
+	return logFile
+}
+
+func TestGrypeScanner(t *testing.T) {
+	grypeLog := fakeGrype(t)
+	trivyLog := fakeTrivy(t)
+	m, db := newManager(t)
+	ctx := context.Background()
+	app := t.TempDir()
+	write(t, filepath.Join(app, "Dockerfile"), "FROM alpine:3\nFROM debian:12\n")
+	if _, err := db.InsertProject(ctx, "app", app, time.Now()); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := m.StartProjects(ctx, "grype"); err != nil {
+		t.Fatal(err)
+	}
+	waitIdle(t, m)
+	scans, _ := m.List(ctx)
+	if len(scans) != 2 {
+		t.Fatalf("grype scans only images, got %+v", scans)
+	}
+	for _, s := range scans {
+		if s.Kind != database.DockerKindImage || s.Summary == nil || s.Summary.High != 1 || s.Summary.Findings[0].Package != "curl" {
+			t.Fatalf("scan = %+v", s)
+		}
+	}
+	if b, _ := os.ReadFile(grypeLog); !strings.Contains(string(b), "alpine:3 -o json") {
+		t.Fatalf("grype calls:\n%s", b)
+	}
+	if b, _ := os.ReadFile(trivyLog); len(b) != 0 {
+		t.Fatalf("trivy must not run with grype selected:\n%s", b)
+	}
+
+	var ie *InputError
+	if err := m.StartTarget(database.DockerKindDockerfile, app, "grype"); !errors.As(err, &ie) {
+		t.Errorf("Dockerfile check with grype: %v", err)
+	}
+	if err := m.StartTarget(database.DockerKindImage, "alpine", "nope"); !errors.As(err, &ie) {
+		t.Errorf("unknown scanner: %v", err)
+	}
+	old := grypeBin
+	grypeBin = "heph-no-such-grype"
+	defer func() { grypeBin = old }()
+	if err := m.StartTarget(database.DockerKindImage, "alpine", "grype"); !isMissing(err, "grype") {
+		t.Errorf("missing grype: %v", err)
 	}
 }

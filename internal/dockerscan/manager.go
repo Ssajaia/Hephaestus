@@ -1,6 +1,6 @@
 // Package dockerscan scans Dockerfiles for misconfigurations and Docker images
-// for known vulnerabilities with Trivy, in the background, and stores the
-// latest result per target.
+// for known vulnerabilities with Trivy (or Grype for images), in the
+// background, and stores the latest result per target.
 package dockerscan
 
 import (
@@ -23,23 +23,38 @@ import (
 // Errors. Messages are safe to show users.
 var (
 	ErrBusy         = errors.New("a Docker scan is already running")
-	ErrTrivyMissing = errors.New("trivy is not installed or not on PATH")
 	ErrNothingFound = errors.New("no Dockerfiles found in registered projects")
 )
+
+// Scanner engines. Trivy scans images and checks Dockerfiles; Grype scans
+// images only.
+const (
+	ScannerTrivy = "trivy"
+	ScannerGrype = "grype"
+)
+
+// MissingToolError reports a scanner that is not installed.
+type MissingToolError struct{ Tool string }
+
+func (e *MissingToolError) Error() string { return e.Tool + " is not installed or not on PATH" }
 
 // InputError is a validation error safe to show to the user.
 type InputError struct{ Msg string }
 
 func (e *InputError) Error() string { return e.Msg }
 
-// trivyBin is the Trivy CLI; replaced in tests.
-var trivyBin = "trivy"
+// Scanner CLIs; replaced in tests.
+var (
+	trivyBin = "trivy"
+	grypeBin = "grype"
+)
 
 // maxReport bounds the Trivy report read from a scan; larger ones fail to parse.
 const maxReport = 32 << 20
 
 // Target is one thing to scan.
 type Target struct {
+	Scanner   string // ScannerTrivy or ScannerGrype
 	Kind      string // database.DockerKindDockerfile or DockerKindImage
 	Ref       string // directory or Dockerfile path, or image reference
 	Origin    string
@@ -80,9 +95,25 @@ func NewManager(db *database.DB, log *slog.Logger) *Manager {
 	return &Manager{db: db, log: log, ctx: ctx, cancel: cancel}
 }
 
+// normalizeScanner returns a valid scanner name ("" means Trivy).
+func normalizeScanner(scanner string) (string, error) {
+	switch scanner {
+	case "", ScannerTrivy:
+		return ScannerTrivy, nil
+	case ScannerGrype:
+		return ScannerGrype, nil
+	}
+	return "", &InputError{"Unknown scanner."}
+}
+
 // StartProjects scans every Dockerfile under the registered projects, and the
-// base images they use.
-func (m *Manager) StartProjects(ctx context.Context) error {
+// base images they use. With Grype only the images are scanned, because
+// Dockerfile checks need Trivy.
+func (m *Manager) StartProjects(ctx context.Context, scanner string) error {
+	scanner, err := normalizeScanner(scanner)
+	if err != nil {
+		return err
+	}
 	projects, err := m.db.ListProjects(ctx)
 	if err != nil {
 		return err
@@ -95,14 +126,16 @@ func (m *Manager) StartProjects(ctx context.Context) error {
 			continue
 		}
 		pid := p.ID
-		targets = append(targets, Target{Kind: database.DockerKindDockerfile, Ref: p.Path, Origin: p.Name, ProjectID: &pid})
+		if scanner == ScannerTrivy {
+			targets = append(targets, Target{Scanner: scanner, Kind: database.DockerKindDockerfile, Ref: p.Path, Origin: p.Name, ProjectID: &pid})
+		}
 		for _, f := range files {
 			for _, img := range BaseImages(filepath.Join(p.Path, filepath.FromSlash(f))) {
 				if images[img] || len(images) >= maxImages {
 					continue
 				}
 				images[img] = true
-				targets = append(targets, Target{Kind: database.DockerKindImage, Ref: img, Origin: p.Name + " · " + f, ProjectID: &pid})
+				targets = append(targets, Target{Scanner: scanner, Kind: database.DockerKindImage, Ref: img, Origin: p.Name + " · " + f, ProjectID: &pid})
 			}
 		}
 	}
@@ -114,7 +147,11 @@ func (m *Manager) StartProjects(ctx context.Context) error {
 
 // StartTarget scans one image reference or one Dockerfile (or a folder with
 // Dockerfiles) given by absolute path.
-func (m *Manager) StartTarget(kind, ref string) error {
+func (m *Manager) StartTarget(kind, ref, scanner string) error {
+	scanner, err := normalizeScanner(scanner)
+	if err != nil {
+		return err
+	}
 	ref = strings.TrimSpace(ref)
 	switch kind {
 	case database.DockerKindImage:
@@ -122,6 +159,9 @@ func (m *Manager) StartTarget(kind, ref string) error {
 			return &InputError{"Enter a valid image name, e.g. nginx:latest or ghcr.io/owner/app:1.2."}
 		}
 	case database.DockerKindDockerfile:
+		if scanner != ScannerTrivy {
+			return &InputError{"Only Trivy checks Dockerfiles. Choose Trivy, or scan an image."}
+		}
 		if err := checkPath(ref); err != nil {
 			return err
 		}
@@ -129,7 +169,7 @@ func (m *Manager) StartTarget(kind, ref string) error {
 	default:
 		return &InputError{"Unknown scan type."}
 	}
-	return m.start([]Target{{Kind: kind, Ref: ref, Origin: "manual"}})
+	return m.start([]Target{{Scanner: scanner, Kind: kind, Ref: ref, Origin: "manual"}})
 }
 
 func checkPath(p string) error {
@@ -155,8 +195,12 @@ func checkPath(p string) error {
 }
 
 func (m *Manager) start(targets []Target) error {
-	if _, err := exec.LookPath(trivyBin); err != nil {
-		return ErrTrivyMissing
+	tool, bin := "trivy", trivyBin
+	if targets[0].Scanner == ScannerGrype {
+		tool, bin = "grype", grypeBin
+	}
+	if _, err := exec.LookPath(bin); err != nil {
+		return &MissingToolError{tool}
 	}
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -219,6 +263,9 @@ func (m *Manager) scan(ctx context.Context, t Target) database.DockerScan {
 	case database.DockerKindImage:
 		spec.Dir = os.TempDir()
 		spec.Args = []string{trivyBin, "image", "--format", "json", "--quiet", "--scanners", "vuln", t.Ref}
+		if t.Scanner == ScannerGrype {
+			spec.Args = []string{grypeBin, t.Ref, "-o", "json"}
+		}
 	default:
 		dir := t.Ref
 		keep = isDockerfileTarget
@@ -236,7 +283,11 @@ func (m *Manager) scan(ctx context.Context, t Target) database.DockerScan {
 		scan.Status, scan.Error = database.DockerScanError, err.Error()
 		return scan
 	}
-	if sum := runner.ParseTrivyReport(res.Stdout, keep); sum != nil {
+	sum := runner.ParseTrivyReport(res.Stdout, keep)
+	if t.Kind == database.DockerKindImage {
+		sum = runner.ParseSecurityOutput(res.Stdout, "")
+	}
+	if sum != nil {
 		scan.Status, scan.Summary = database.DockerScanOK, sum
 		return scan
 	}
