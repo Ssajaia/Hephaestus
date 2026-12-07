@@ -31,6 +31,7 @@ func (s *Server) handleDockerScans(w http.ResponseWriter, r *http.Request) {
 // dockerStartError maps the errors of starting a scan to API responses.
 func (s *Server) dockerStartError(w http.ResponseWriter, err error) {
 	var ie *dockerscan.InputError
+	var mt *dockerscan.MissingToolError
 	switch {
 	case err == nil:
 		writeJSON(w, http.StatusAccepted, s.docker.Status())
@@ -38,8 +39,8 @@ func (s *Server) dockerStartError(w http.ResponseWriter, err error) {
 		writeError(w, http.StatusBadRequest, ie.Msg)
 	case errors.Is(err, dockerscan.ErrNothingFound):
 		writeError(w, http.StatusBadRequest, "No Dockerfiles found in registered projects. Use “Scan other…” to scan a Dockerfile or image by path or name.")
-	case errors.Is(err, dockerscan.ErrTrivyMissing):
-		writeError(w, http.StatusBadRequest, "Trivy is not installed or not on PATH. Install it from https://trivy.dev to scan Docker images and Dockerfiles.")
+	case errors.As(err, &mt):
+		writeError(w, http.StatusBadRequest, mt.Tool+" is not installed or not on PATH. Install it, or choose another scanner.")
 	case errors.Is(err, dockerscan.ErrBusy):
 		writeError(w, http.StatusConflict, "A Docker scan is already running.")
 	default:
@@ -48,7 +49,18 @@ func (s *Server) dockerStartError(w http.ResponseWriter, err error) {
 }
 
 func (s *Server) handleDockerScanProjects(w http.ResponseWriter, r *http.Request) {
-	s.dockerStartError(w, s.docker.StartProjects(r.Context()))
+	var req struct {
+		Scanner string `json:"scanner"`
+	}
+	if r.ContentLength != 0 { // the body is optional
+		dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, maxBodyBytes))
+		dec.DisallowUnknownFields()
+		if err := dec.Decode(&req); err != nil {
+			writeError(w, http.StatusBadRequest, `Invalid JSON body. Expected {"scanner": "trivy" or "grype"}.`)
+			return
+		}
+	}
+	s.dockerStartError(w, s.docker.StartProjects(r.Context(), req.Scanner))
 }
 
 func (s *Server) handleDockerScan(w http.ResponseWriter, r *http.Request) {
@@ -57,16 +69,17 @@ func (s *Server) handleDockerScan(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var req struct {
-		Kind   string `json:"kind"`
-		Target string `json:"target"`
+		Kind    string `json:"kind"`
+		Target  string `json:"target"`
+		Scanner string `json:"scanner"`
 	}
 	dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, maxBodyBytes))
 	dec.DisallowUnknownFields()
 	if err := dec.Decode(&req); err != nil {
-		writeError(w, http.StatusBadRequest, `Invalid JSON body. Expected {"kind": "image" or "dockerfile", "target": "..."}.`)
+		writeError(w, http.StatusBadRequest, `Invalid JSON body. Expected {"kind": "image" or "dockerfile", "target": "...", "scanner": "trivy" or "grype"}.`)
 		return
 	}
-	s.dockerStartError(w, s.docker.StartTarget(req.Kind, req.Target))
+	s.dockerStartError(w, s.docker.StartTarget(req.Kind, req.Target, req.Scanner))
 }
 
 func (s *Server) handleDockerStop(w http.ResponseWriter, r *http.Request) {

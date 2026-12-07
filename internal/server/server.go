@@ -73,7 +73,11 @@ func (s *Server) routes() http.Handler {
 	mux.HandleFunc("POST /api/projects/{id}/languages/scan", s.handleScanLanguages)
 	mux.HandleFunc("PUT /api/projects/{id}/commands/{kind}", s.handleSetCommand)
 	mux.HandleFunc("POST /api/projects/{id}/runs/{kind}", s.handleRun)
+	mux.HandleFunc("GET /api/projects/{id}/runs/{kind}", s.handleRunHistory)
 	mux.HandleFunc("GET /api/projects/{id}/runs/{kind}/latest", s.handleLatestRun)
+	mux.HandleFunc("GET /api/projects/{id}/runs/{kind}/status", s.handleRunStatus)
+	mux.HandleFunc("POST /api/projects/{id}/runs/{kind}/stop", s.handleStopRun)
+	mux.HandleFunc("GET /api/projects/{id}/runs/{kind}/{runId}", s.handleRunByID)
 	mux.HandleFunc("GET /docker", s.handleDockerPage)
 	mux.HandleFunc("GET /api/docker/status", s.handleDockerStatus)
 	mux.HandleFunc("GET /api/docker/scans", s.handleDockerScans)
@@ -84,6 +88,8 @@ func (s *Server) routes() http.Handler {
 	mux.HandleFunc("GET /api/projects/{id}/stress", s.handleStressStatus)
 	mux.HandleFunc("POST /api/projects/{id}/stress", s.handleStartStress)
 	mux.HandleFunc("POST /api/projects/{id}/stress/stop", s.handleStopStress)
+	mux.HandleFunc("GET /api/projects/{id}/stress/runs", s.handleStressHistory)
+	mux.HandleFunc("GET /api/projects/{id}/stress/runs/{runId}", s.handleStressRunByID)
 	// Test-specific paths from v0.2.0, kept for compatibility.
 	mux.HandleFunc("PUT /api/projects/{id}/test-command", withKind(database.RunKindTest, s.handleSetCommand))
 	mux.HandleFunc("POST /api/projects/{id}/test-runs", withKind(database.RunKindTest, s.handleRun))
@@ -96,11 +102,12 @@ func (s *Server) routes() http.Handler {
 
 func parseTemplates() (map[string]*template.Template, error) {
 	funcs := template.FuncMap{
-		"date":     formatDate,
-		"bytes":    formatBytes,
-		"percent":  formatPercent,
-		"duration": formatDuration,
-		"sub":      func(a, b int) int { return a - b },
+		"statusLabel": statusLabel,
+		"date":        formatDate,
+		"bytes":       formatBytes,
+		"percent":     formatPercent,
+		"duration":    formatDuration,
+		"sub":         func(a, b int) int { return a - b },
 		"add": func(nums ...int) int {
 			total := 0
 			for _, n := range nums {

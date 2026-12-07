@@ -7,7 +7,9 @@ import (
 	"fmt"
 	"mime"
 	"net/http"
+	"net/url"
 	"os"
+	"strconv"
 	"strings"
 	"time"
 
@@ -49,10 +51,29 @@ type runPanelView struct {
 	Detected  []runner.Suggestion
 	Running   bool
 	HasRun    bool
-	Run       database.CommandRun
+	Run       database.CommandRun // the selected run: the latest unless the URL asks for another
+	IsLatest  bool
+	History   []database.RunBrief
 }
 
-func (s *Server) loadPanels(ctx context.Context, projectID int64, dir string) ([]runPanelView, error) {
+// statusLabel is the heading shown for a run of a panel.
+func statusLabel(p runPanelView, status string) string {
+	switch status {
+	case runner.StatusPassed:
+		return p.PassLabel
+	case runner.StatusFailed:
+		return p.FailLabel
+	case runner.StatusTimedOut:
+		return "TIMED OUT"
+	case runner.StatusStopped:
+		return "STOPPED"
+	}
+	return "ERROR"
+}
+
+// loadPanels builds the run panels. query may select an older run of a kind
+// with ?<kind>=<run id>.
+func (s *Server) loadPanels(ctx context.Context, projectID int64, dir string, query url.Values) ([]runPanelView, error) {
 	views := make([]runPanelView, 0, len(panels))
 	for _, info := range panels {
 		cmd, err := s.runner.Command(ctx, info.Kind, projectID)
@@ -63,14 +84,28 @@ func (s *Server) loadPanels(ctx context.Context, projectID int64, dir string) ([
 		if err != nil {
 			return nil, err
 		}
-		run, found, err := s.runner.Latest(ctx, info.Kind, projectID)
+		history, err := s.runner.History(ctx, info.Kind, projectID)
 		if err != nil {
 			return nil, err
+		}
+		var run database.CommandRun
+		found, isLatest := false, true
+		if id, err := strconv.ParseInt(query.Get(info.Kind), 10, 64); err == nil && id > 0 {
+			if run, found, err = s.runner.Get(ctx, info.Kind, projectID, id); err != nil {
+				return nil, err
+			}
+			isLatest = !found
+		}
+		if !found {
+			if run, found, err = s.runner.Latest(ctx, info.Kind, projectID); err != nil {
+				return nil, err
+			}
 		}
 		views = append(views, runPanelView{
 			panelInfo: info, ProjectID: projectID, Command: cmd, Image: img,
 			Detected: runner.DetectKind(info.Kind, dir),
 			Running:  s.runner.Running(info.Kind, projectID), HasRun: found, Run: run,
+			IsLatest: isLatest, History: history,
 		})
 	}
 	return views, nil
@@ -147,8 +182,8 @@ func (s *Server) handleSetCommand(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
-// handleRun runs a project's command of a kind and responds when it has
-// finished.
+// handleRun starts a project's command of a kind in the background and
+// responds at once. Progress is read from the status endpoint.
 func (s *Server) handleRun(w http.ResponseWriter, r *http.Request) {
 	id, ok := parseID(r)
 	if !ok {
@@ -168,19 +203,10 @@ func (s *Server) handleRun(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusConflict, "The project directory no longer exists or is not accessible.")
 		return
 	}
-
-	// The response is written only after the command finishes, which can
-	// exceed the server's default write timeout.
-	_ = http.NewResponseController(w).SetWriteDeadline(time.Now().Add(s.runner.Timeout() + time.Minute))
-
-	// Detach from the request so the run completes and is saved even if the
-	// browser navigates away.
-	ctx, cancel := context.WithTimeout(context.WithoutCancel(r.Context()), s.runner.Timeout()+time.Minute)
-	defer cancel()
-	run, err := s.runner.Run(ctx, kind, p.ID, p.Path)
+	err = s.runner.Start(kind, p.ID, p.Path)
 	switch {
 	case err == nil:
-		writeJSON(w, http.StatusOK, run)
+		writeJSON(w, http.StatusAccepted, s.runner.Status(kind, p.ID))
 	case errors.Is(err, runner.ErrNoCommand):
 		writeError(w, http.StatusBadRequest, "No command configured and nothing detected for this project. Enter a command first.")
 	case errors.Is(err, runner.ErrDockerMissing):
@@ -193,6 +219,96 @@ func (s *Server) handleRun(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusNotFound, "Project not found.")
 	default:
 		s.internalAPIError(w, err)
+	}
+}
+
+// handleRunStatus reports whether a run of the kind is in progress.
+func (s *Server) handleRunStatus(w http.ResponseWriter, r *http.Request) {
+	id, ok := parseID(r)
+	if !ok {
+		writeError(w, http.StatusBadRequest, "Invalid project ID.")
+		return
+	}
+	kind, ok := parseKind(w, r)
+	if !ok {
+		return
+	}
+	if _, err := s.projects.Get(r.Context(), id); err != nil {
+		s.projectLookupError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, s.runner.Status(kind, id))
+}
+
+// handleStopRun stops the run of the kind in progress.
+func (s *Server) handleStopRun(w http.ResponseWriter, r *http.Request) {
+	id, ok := parseID(r)
+	if !ok {
+		writeError(w, http.StatusBadRequest, "Invalid project ID.")
+		return
+	}
+	kind, ok := parseKind(w, r)
+	if !ok {
+		return
+	}
+	if !s.runner.Stop(kind, id) {
+		writeError(w, http.StatusConflict, "Nothing is running here.")
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
+}
+
+// handleRunHistory lists the stored runs of a kind, newest first.
+func (s *Server) handleRunHistory(w http.ResponseWriter, r *http.Request) {
+	id, ok := parseID(r)
+	if !ok {
+		writeError(w, http.StatusBadRequest, "Invalid project ID.")
+		return
+	}
+	kind, ok := parseKind(w, r)
+	if !ok {
+		return
+	}
+	if _, err := s.projects.Get(r.Context(), id); err != nil {
+		s.projectLookupError(w, err)
+		return
+	}
+	runs, err := s.runner.History(r.Context(), kind, id)
+	if err != nil {
+		s.internalAPIError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"runs": runs})
+}
+
+// handleRunByID returns one stored run with its full output.
+func (s *Server) handleRunByID(w http.ResponseWriter, r *http.Request) {
+	id, ok := parseID(r)
+	if !ok {
+		writeError(w, http.StatusBadRequest, "Invalid project ID.")
+		return
+	}
+	kind, ok := parseKind(w, r)
+	if !ok {
+		return
+	}
+	runID, err := strconv.ParseInt(r.PathValue("runId"), 10, 64)
+	if err != nil || runID < 1 {
+		writeError(w, http.StatusBadRequest, "Invalid run ID.")
+		return
+	}
+	if _, err := s.projects.Get(r.Context(), id); err != nil {
+		s.projectLookupError(w, err)
+		return
+	}
+	run, found, err := s.runner.Get(r.Context(), kind, id, runID)
+	switch {
+	case err != nil:
+		s.internalAPIError(w, err)
+	case !found:
+		writeError(w, http.StatusNotFound, "Run not found.")
+	default:
+		writeJSON(w, http.StatusOK, run)
 	}
 }
 

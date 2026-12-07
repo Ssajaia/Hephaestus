@@ -296,6 +296,27 @@ func TestHelperProcess(t *testing.T) {
 	}
 }
 
+// runAndWait starts a run (expects 202), waits for it to finish and returns
+// the saved run as the latest-run endpoint reports it.
+func runAndWait(t *testing.T, s *Server, base, kind string) *httptest.ResponseRecorder {
+	t.Helper()
+	if rec := do(t, s, "POST", base+"/runs/"+kind, ""); rec.Code != http.StatusAccepted {
+		t.Fatalf("start %s: %d %s", kind, rec.Code, rec.Body)
+	}
+	deadline := time.Now().Add(20 * time.Second)
+	for {
+		rec := do(t, s, "GET", base+"/runs/"+kind+"/status", "")
+		if !strings.Contains(rec.Body.String(), `"running":true`) {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("run did not finish")
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	return do(t, s, "GET", base+"/runs/"+kind+"/latest", "")
+}
+
 func TestTestRunFlow(t *testing.T) {
 	s := newTestServer(t)
 	dir, _ := filepath.EvalSymlinks(t.TempDir())
@@ -322,7 +343,7 @@ func TestTestRunFlow(t *testing.T) {
 		t.Fatalf("set command: %d %s", rec.Code, rec.Body)
 	}
 
-	rec = do(t, s, "POST", base+"/test-runs", "")
+	rec = runAndWait(t, s, base, "test")
 	if rec.Code != http.StatusOK {
 		t.Fatalf("run: %d %s", rec.Code, rec.Body)
 	}
@@ -349,7 +370,7 @@ func TestTestRunFlow(t *testing.T) {
 	}
 
 	t.Setenv("HEPH_HELPER", "pass")
-	rec = do(t, s, "POST", base+"/test-runs", "")
+	rec = runAndWait(t, s, base, "test")
 	json.Unmarshal(rec.Body.Bytes(), &run)
 	if run.Status != "passed" || run.ExitCode != 0 {
 		t.Fatalf("second run = %+v", run)
@@ -408,7 +429,7 @@ func TestDetectedCommandAndSummaryOnPage(t *testing.T) {
 	body, _ := json.Marshal(map[string]string{"command": runner.JoinArgs([]string{os.Args[0], "-test.run=^TestHelperProcess$"})})
 	do(t, s, "PUT", "/api/projects/"+jsonNum(p.ID)+"/test-command", string(body))
 	t.Setenv("HEPH_HELPER", "report") // fake test command writes a Surefire report
-	do(t, s, "POST", "/api/projects/"+jsonNum(p.ID)+"/test-runs", "")
+	runAndWait(t, s, "/api/projects/"+jsonNum(p.ID), "test")
 
 	page = do(t, s, "GET", "/projects/"+jsonNum(p.ID), "").Body.String()
 	for _, want := range []string{"2 tests", "1 passed", "1 failed", "com.a.ATest.breaks", "expected 1"} {
@@ -448,7 +469,7 @@ func TestLintPanelFlow(t *testing.T) {
 	if rec := do(t, s, "PUT", base+"/commands/lint", string(body)); rec.Code != http.StatusOK {
 		t.Fatalf("set lint command: %d %s", rec.Code, rec.Body)
 	}
-	rec = do(t, s, "POST", base+"/runs/lint", "")
+	rec = runAndWait(t, s, base, "lint")
 	if rec.Code != http.StatusOK {
 		t.Fatalf("run lint: %d %s", rec.Code, rec.Body)
 	}
@@ -584,7 +605,7 @@ func TestDockerPageAndAPI(t *testing.T) {
 	if page.Code != http.StatusOK {
 		t.Fatalf("page: %d", page.Code)
 	}
-	for _, want := range []string{"data-docker-projects", "data-docker-open", `href="/docker"`, "docker-dialog"} {
+	for _, want := range []string{"data-docker-projects", "data-docker-open", "docker-scanner", `href="/docker"`, "docker-dialog"} {
 		if !strings.Contains(page.Body.String(), want) {
 			t.Errorf("page missing %q", want)
 		}
@@ -607,7 +628,119 @@ func TestDockerPageAndAPI(t *testing.T) {
 	if rec := do(t, s, "POST", "/api/docker/scan", `{"kind":"image","target":"--privileged"}`); rec.Code != http.StatusBadRequest {
 		t.Fatalf("bad image: %d", rec.Code)
 	}
+	if rec := do(t, s, "POST", "/api/docker/scan", `{"kind":"image","target":"nginx","scanner":"bogus"}`); rec.Code != http.StatusBadRequest {
+		t.Fatalf("bad scanner: %d", rec.Code)
+	}
+	if rec := do(t, s, "POST", "/api/docker/scan-projects", `{"scanner":"bogus"}`); rec.Code != http.StatusBadRequest {
+		t.Fatalf("scan-projects bad scanner: %d", rec.Code)
+	}
 	if rec := do(t, s, "POST", "/api/docker/scan", `{"kind":"image"`); rec.Code != http.StatusBadRequest {
 		t.Fatalf("bad json: %d", rec.Code)
+	}
+}
+
+func TestRunHistoryStopAndByID(t *testing.T) {
+	s := newTestServer(t)
+	dir, _ := filepath.EvalSymlinks(t.TempDir())
+	rec := do(t, s, "POST", "/api/projects", jsonPath(dir))
+	var p projects.Project
+	json.Unmarshal(rec.Body.Bytes(), &p)
+	s.analyzer.Wait()
+	base := "/api/projects/" + jsonNum(p.ID)
+
+	if rec := do(t, s, "GET", base+"/runs/test/status", ""); !strings.Contains(rec.Body.String(), `"running":false`) {
+		t.Fatalf("idle status: %s", rec.Body)
+	}
+	if rec := do(t, s, "POST", base+"/runs/test/stop", ""); rec.Code != http.StatusConflict {
+		t.Fatalf("stop when idle: %d", rec.Code)
+	}
+	if rec := do(t, s, "GET", base+"/runs/bogus", ""); rec.Code != http.StatusNotFound {
+		t.Fatalf("unknown kind: %d", rec.Code)
+	}
+
+	set := func(mode string) {
+		t.Setenv("HEPH_HELPER", mode)
+		body, _ := json.Marshal(map[string]string{"command": runner.JoinArgs([]string{os.Args[0], "-test.run=^TestHelperProcess$"})})
+		if rec := do(t, s, "PUT", base+"/commands/test", string(body)); rec.Code != http.StatusOK {
+			t.Fatalf("set command: %d %s", rec.Code, rec.Body)
+		}
+	}
+	set("fail")
+	runAndWait(t, s, base, "test")
+	set("pass")
+	runAndWait(t, s, base, "test")
+
+	rec = do(t, s, "GET", base+"/runs/test", "")
+	var hist struct {
+		Runs []struct {
+			ID     int64
+			Status string
+		}
+	}
+	json.Unmarshal(rec.Body.Bytes(), &hist)
+	if rec.Code != 200 || len(hist.Runs) != 2 || hist.Runs[0].Status != "passed" || hist.Runs[1].Status != "failed" {
+		t.Fatalf("history: %d %s", rec.Code, rec.Body)
+	}
+	old := hist.Runs[1].ID
+	rec = do(t, s, "GET", fmt.Sprintf("%s/runs/test/%d", base, old), "")
+	if rec.Code != 200 || !strings.Contains(rec.Body.String(), "--- FAIL: TestX") {
+		t.Fatalf("by id: %d %s", rec.Code, rec.Body)
+	}
+	if rec := do(t, s, "GET", base+"/runs/test/99999", ""); rec.Code != http.StatusNotFound {
+		t.Fatalf("missing run: %d", rec.Code)
+	}
+	if rec := do(t, s, "GET", base+"/runs/test/latest", ""); rec.Code != 200 {
+		t.Fatalf("latest: %d", rec.Code)
+	}
+	page := do(t, s, "GET", fmt.Sprintf("/projects/%d?test=%d", p.ID, old), "").Body.String()
+	if !strings.Contains(page, "Showing an older run") || !strings.Contains(page, "--- FAIL: TestX") {
+		t.Error("older run not shown")
+	}
+
+	// Start a long run and stop it.
+	set("sleep")
+	if rec := do(t, s, "POST", base+"/runs/test", ""); rec.Code != http.StatusAccepted {
+		t.Fatalf("start: %d %s", rec.Code, rec.Body)
+	}
+	if rec := do(t, s, "POST", base+"/runs/test", ""); rec.Code != http.StatusConflict {
+		t.Fatalf("second start: %d", rec.Code)
+	}
+	if rec := do(t, s, "POST", base+"/runs/test/stop", ""); rec.Code >= 300 {
+		t.Fatalf("stop: %d %s", rec.Code, rec.Body)
+	}
+	rec = runAndWaitDone(t, s, base, "test")
+	if !strings.Contains(rec.Body.String(), `"status":"stopped"`) {
+		t.Fatalf("stopped run: %s", rec.Body)
+	}
+}
+
+func runAndWaitDone(t *testing.T, s *Server, base, kind string) *httptest.ResponseRecorder {
+	t.Helper()
+	deadline := time.Now().Add(20 * time.Second)
+	for strings.Contains(do(t, s, "GET", base+"/runs/"+kind+"/status", "").Body.String(), `"running":true`) {
+		if time.Now().After(deadline) {
+			t.Fatal("run did not stop")
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	return do(t, s, "GET", base+"/runs/"+kind+"/latest", "")
+}
+
+func TestStressHistoryEndpoints(t *testing.T) {
+	s := newTestServer(t)
+	dir, _ := filepath.EvalSymlinks(t.TempDir())
+	rec := do(t, s, "POST", "/api/projects", jsonPath(dir))
+	var p projects.Project
+	json.Unmarshal(rec.Body.Bytes(), &p)
+	base := fmt.Sprintf("/api/projects/%d/stress", p.ID)
+	rec = do(t, s, "GET", base+"/runs", "")
+	if rec.Code != 200 || !strings.Contains(rec.Body.String(), `"runs"`) {
+		t.Fatalf("empty history: %d %s", rec.Code, rec.Body)
+	}
+	if rec := do(t, s, "GET", base+"/runs/12345", ""); rec.Code != http.StatusNotFound {
+		t.Fatalf("missing run: %d", rec.Code)
+	}
+	if rec := do(t, s, "GET", "/api/projects/999/stress/runs", ""); rec.Code != http.StatusNotFound {
+		t.Fatalf("missing project: %d", rec.Code)
 	}
 }

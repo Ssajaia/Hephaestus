@@ -5,6 +5,7 @@ import (
 	"errors"
 	"mime"
 	"net/http"
+	"strconv"
 
 	"github.com/ssajaia/hephaestus/internal/database"
 	"github.com/ssajaia/hephaestus/internal/stress"
@@ -106,6 +107,56 @@ func (s *Server) handleStressStatus(w http.ResponseWriter, r *http.Request) {
 		s.internalAPIError(w, err)
 	case !found:
 		writeError(w, http.StatusNotFound, "No stress tests yet.")
+	default:
+		writeJSON(w, http.StatusOK, stressStatus{run, run.FailedPercent()})
+	}
+}
+
+// handleStressHistory lists a project's stored stress tests, newest first.
+func (s *Server) handleStressHistory(w http.ResponseWriter, r *http.Request) {
+	id, ok := parseID(r)
+	if !ok {
+		writeError(w, http.StatusBadRequest, "Invalid project ID.")
+		return
+	}
+	if _, err := s.projects.Get(r.Context(), id); err != nil {
+		s.projectLookupError(w, err)
+		return
+	}
+	runs, err := s.stress.History(r.Context(), id)
+	if err != nil {
+		s.internalAPIError(w, err)
+		return
+	}
+	out := make([]stressStatus, len(runs))
+	for i, run := range runs {
+		out[i] = stressStatus{run, run.FailedPercent()}
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"runs": out})
+}
+
+// handleStressRunByID returns one stored stress test with its series.
+func (s *Server) handleStressRunByID(w http.ResponseWriter, r *http.Request) {
+	id, ok := parseID(r)
+	if !ok {
+		writeError(w, http.StatusBadRequest, "Invalid project ID.")
+		return
+	}
+	runID, err := strconv.ParseInt(r.PathValue("runId"), 10, 64)
+	if err != nil || runID < 1 {
+		writeError(w, http.StatusBadRequest, "Invalid run ID.")
+		return
+	}
+	if _, err := s.projects.Get(r.Context(), id); err != nil {
+		s.projectLookupError(w, err)
+		return
+	}
+	run, err := s.stress.Get(r.Context(), id, runID)
+	switch {
+	case errors.Is(err, database.ErrNotFound):
+		writeError(w, http.StatusNotFound, "Run not found.")
+	case err != nil:
+		s.internalAPIError(w, err)
 	default:
 		writeJSON(w, http.StatusOK, stressStatus{run, run.FailedPercent()})
 	}

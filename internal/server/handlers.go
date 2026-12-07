@@ -229,7 +229,7 @@ func (s *Server) handleProjectPage(w http.ResponseWriter, r *http.Request) {
 		s.renderError(w, http.StatusInternalServerError, "Could not load language statistics.")
 		return
 	}
-	runPanels, err := s.loadPanels(r.Context(), id, p.Path)
+	runPanels, err := s.loadPanels(r.Context(), id, p.Path, r.URL.Query())
 	if err != nil {
 		s.log.Error("load run results", "err", err)
 		s.renderError(w, http.StatusInternalServerError, "Could not load run results.")
