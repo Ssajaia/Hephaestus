@@ -3,6 +3,7 @@ package runner
 import (
 	"context"
 	"errors"
+	"log/slog"
 	"os/exec"
 	"strings"
 	"sync"
@@ -61,22 +62,48 @@ type runKey struct {
 	projectID int64
 }
 
+// activeRun is a run in progress.
+type activeRun struct {
+	cancel    context.CancelFunc
+	startedAt time.Time
+	command   string
+}
+
+// RunStatus describes the run of a kind that is in progress for a project.
+type RunStatus struct {
+	Running   bool      `json:"running"`
+	StartedAt time.Time `json:"startedAt,omitempty"`
+	Command   string    `json:"command,omitempty"`
+}
+
 // Service stores per-project commands (tests, lint, security), runs them one at a time
 // per project and kind, and persists results.
 type Service struct {
 	db      *database.DB
 	timeout time.Duration
 
+	ctx    context.Context
+	cancel context.CancelFunc
+	wg     sync.WaitGroup
+
 	mu      sync.Mutex
-	running map[runKey]bool
+	running map[runKey]*activeRun
 }
 
-// NewService returns a Service. A zero timeout uses DefaultTimeout.
+// NewService returns a Service. A zero timeout uses DefaultTimeout. Call
+// Close to stop runs started with Start.
 func NewService(db *database.DB, timeout time.Duration) *Service {
 	if timeout <= 0 {
 		timeout = DefaultTimeout
 	}
-	return &Service{db: db, timeout: timeout, running: map[runKey]bool{}}
+	ctx, cancel := context.WithCancel(context.Background())
+	return &Service{db: db, timeout: timeout, ctx: ctx, cancel: cancel, running: map[runKey]*activeRun{}}
+}
+
+// Close stops running commands and waits until their results are saved.
+func (s *Service) Close() {
+	s.cancel()
+	s.wg.Wait()
 }
 
 // Timeout is the maximum duration of one run.
@@ -135,17 +162,25 @@ func (s *Service) SetCommand(ctx context.Context, kind string, projectID int64, 
 	return command, s.db.SetCommand(ctx, projectID, kind, command)
 }
 
-// Run executes the project's command of a kind in dir (or, if none is set,
-// the first detected one), waits for it, and stores the result. ctx should
-// outlive the HTTP request so results are saved even if the client
-// disconnects.
-func (s *Service) Run(ctx context.Context, kind string, projectID int64, dir string) (database.CommandRun, error) {
+// plan is a prepared run: what to execute and how to present it.
+type plan struct {
+	kind      string
+	projectID int64
+	dir       string
+	args      []string
+	shown     string // command as shown to the user
+	image     string
+	container string // Docker container name, if image is set
+}
+
+// prepare resolves the command and Docker settings of a run.
+func (s *Service) prepare(ctx context.Context, kind string, projectID int64, dir string) (plan, error) {
 	if !database.ValidRunKind(kind) {
-		return database.CommandRun{}, ErrUnknownKind
+		return plan{}, ErrUnknownKind
 	}
 	command, err := s.db.Command(ctx, projectID, kind)
 	if err != nil {
-		return database.CommandRun{}, err
+		return plan{}, err
 	}
 	if command == "" {
 		if sug := DetectKind(kind, dir); len(sug) > 0 {
@@ -154,75 +189,153 @@ func (s *Service) Run(ctx context.Context, kind string, projectID int64, dir str
 	}
 	args, err := SplitArgs(command)
 	if err != nil || len(args) == 0 {
-		return database.CommandRun{}, ErrNoCommand
+		return plan{}, ErrNoCommand
 	}
 	image, err := s.db.Image(ctx, projectID, kind)
 	if err != nil {
-		return database.CommandRun{}, err
+		return plan{}, err
 	}
-	shown, container := command, ""
+	p := plan{kind: kind, projectID: projectID, dir: dir, args: args, shown: command, image: image}
 	if image != "" {
 		if _, err := exec.LookPath(dockerBin); err != nil {
-			return database.CommandRun{}, ErrDockerMissing
+			return plan{}, ErrDockerMissing
 		}
-		container = containerName()
-		if args, err = dockerArgs(container, dir, image, kind == database.RunKindSecurity, args); err != nil {
-			return database.CommandRun{}, err
+		p.container = containerName()
+		if p.args, err = dockerArgs(p.container, dir, image, kind == database.RunKindSecurity, args); err != nil {
+			return plan{}, err
 		}
-		shown = "(docker " + image + ") " + command
+		p.shown = "(docker " + image + ") " + command
 	}
+	return p, nil
+}
 
-	key := runKey{kind, projectID}
+// begin registers a run as in progress, or returns ErrBusy.
+func (s *Service) begin(p plan, cancel context.CancelFunc) error {
+	key := runKey{p.kind, p.projectID}
 	s.mu.Lock()
-	if s.running[key] {
-		s.mu.Unlock()
-		return database.CommandRun{}, ErrBusy
+	defer s.mu.Unlock()
+	if s.running[key] != nil {
+		return ErrBusy
 	}
-	s.running[key] = true
-	s.mu.Unlock()
-	defer func() {
-		s.mu.Lock()
-		delete(s.running, key)
-		s.mu.Unlock()
-	}()
+	s.running[key] = &activeRun{cancel: cancel, startedAt: time.Now(), command: p.shown}
+	return nil
+}
 
-	var before ReportSnapshot
-	if kind == database.RunKindTest {
-		before = SnapshotReports(dir)
+func (s *Service) end(p plan) {
+	s.mu.Lock()
+	delete(s.running, runKey{p.kind, p.projectID})
+	s.mu.Unlock()
+}
+
+// Run executes the project's command of a kind in dir (or, if none is set,
+// the first detected one), waits for it, and stores the result. Cancelling
+// ctx stops the command and stores the result as stopped.
+func (s *Service) Run(ctx context.Context, kind string, projectID int64, dir string) (database.CommandRun, error) {
+	p, err := s.prepare(ctx, kind, projectID, dir)
+	if err != nil {
+		return database.CommandRun{}, err
 	}
-	spec := Spec{Dir: dir, Args: args, Timeout: s.timeout}
-	if kind == database.RunKindSecurity {
+	runCtx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	if err := s.begin(p, cancel); err != nil {
+		return database.CommandRun{}, err
+	}
+	defer s.end(p)
+	return s.execute(runCtx, p)
+}
+
+// Start runs the command in the background and returns immediately. Follow
+// it with Status and end it early with Stop. The result is stored when it
+// finishes, also if it was stopped.
+func (s *Service) Start(kind string, projectID int64, dir string) error {
+	p, err := s.prepare(s.ctx, kind, projectID, dir)
+	if err != nil {
+		return err
+	}
+	runCtx, cancel := context.WithCancel(s.ctx)
+	if err := s.begin(p, cancel); err != nil {
+		cancel()
+		return err
+	}
+	s.wg.Add(1)
+	go func() {
+		defer s.wg.Done()
+		defer cancel()
+		defer s.end(p)
+		if _, err := s.execute(runCtx, p); err != nil {
+			slog.Warn("run failed", "kind", p.kind, "project", p.projectID, "err", err)
+		}
+	}()
+	return nil
+}
+
+// Stop ends a run in progress. It reports whether one was running; the
+// stopped result is stored shortly after.
+func (s *Service) Stop(kind string, projectID int64) bool {
+	s.mu.Lock()
+	a := s.running[runKey{kind, projectID}]
+	s.mu.Unlock()
+	if a == nil {
+		return false
+	}
+	a.cancel()
+	return true
+}
+
+// Status reports the run of a kind in progress for the project, if any.
+func (s *Service) Status(kind string, projectID int64) RunStatus {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	a := s.running[runKey{kind, projectID}]
+	if a == nil {
+		return RunStatus{}
+	}
+	return RunStatus{Running: true, StartedAt: a.startedAt.UTC(), Command: a.command}
+}
+
+// execute runs a prepared command and stores its result.
+func (s *Service) execute(ctx context.Context, p plan) (database.CommandRun, error) {
+	var before ReportSnapshot
+	if p.kind == database.RunKindTest {
+		before = SnapshotReports(p.dir)
+	}
+	spec := Spec{Dir: p.dir, Args: p.args, Timeout: s.timeout}
+	if p.kind == database.RunKindSecurity {
 		spec.MaxOutput = securityMaxOutput
 	}
 	res, err := Run(ctx, spec)
 	if err != nil {
 		return database.CommandRun{}, err
 	}
-	if image != "" {
-		if res.Status == StatusTimedOut || res.Status == StatusError {
-			removeContainer(container)
+	if p.image != "" {
+		if res.Status == StatusTimedOut || res.Status == StatusError || res.Status == StatusStopped {
+			removeContainer(p.container) // killing the docker client leaves the container running
 		}
 		if hint := dockerHint(res); hint != "" && res.Error == "" {
 			res.Error, res.Status = hint, StatusError // Docker itself failed; not a result of the tool
 		}
-		res.Command = shown
+		res.Command = p.shown
 		// Tools print container paths; map them back to project files.
 		res.Stdout = strings.ReplaceAll(res.Stdout, containerDir+"/", "")
 		res.Stderr = strings.ReplaceAll(res.Stderr, containerDir+"/", "")
 	}
 	run := database.CommandRun{
-		ProjectID: projectID, Kind: kind,
+		ProjectID: p.projectID, Kind: p.kind,
 		Command: res.Command, Status: res.Status, ExitCode: res.ExitCode,
 		DurationMS: res.Duration.Milliseconds(), Stdout: res.Stdout, Stderr: res.Stderr,
 		Truncated: res.Truncated, Error: res.Error, StartedAt: res.StartedAt,
 	}
-	switch kind {
+	switch p.kind {
 	case database.RunKindTest:
-		run.Summary = ReadReports(dir, before)
+		run.Summary = ReadReports(p.dir, before)
 	case database.RunKindLint:
-		run.Lint = ParseLintOutput(dir, res.Stdout+"\n"+res.Stderr)
+		run.Lint = ParseLintOutput(p.dir, res.Stdout+"\n"+res.Stderr)
 	case database.RunKindSecurity:
-		run.Security = ParseTrivyJSON(res.Stdout)
+		run.Security = ParseSecurityOutput(res.Stdout, p.dir)
+		// Findings fail the run even if the scanner exits 0 (Grype does).
+		if run.Security != nil && run.Security.Total() > 0 && run.Status == StatusPassed {
+			run.Status = StatusFailed
+		}
 		// Keep only the first DefaultMaxOutput bytes of each stream for display.
 		if len(run.Stdout) > DefaultMaxOutput {
 			run.Stdout, run.Truncated = run.Stdout[:DefaultMaxOutput], true
@@ -231,14 +344,16 @@ func (s *Service) Run(ctx context.Context, kind string, projectID int64, dir str
 			run.Stderr, run.Truncated = run.Stderr[:DefaultMaxOutput], true
 		}
 	}
-	return s.db.InsertRun(ctx, run)
+	// Save with a context that survives cancellation, so a stopped run or a
+	// run interrupted by shutdown is kept.
+	saveCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
+	defer cancel()
+	return s.db.InsertRun(saveCtx, run)
 }
 
 // Running reports whether a run of a kind is in progress for the project.
 func (s *Service) Running(kind string, projectID int64) bool {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	return s.running[runKey{kind, projectID}]
+	return s.Status(kind, projectID).Running
 }
 
 // Latest returns the most recent run of a kind; found is false if none.
@@ -273,4 +388,24 @@ func (s *Service) RunTests(ctx context.Context, projectID int64, dir string) (da
 // LatestTestRun returns the most recent test run.
 func (s *Service) LatestTestRun(ctx context.Context, projectID int64) (database.CommandRun, bool, error) {
 	return s.Latest(ctx, database.RunKindTest, projectID)
+}
+
+// History returns brief summaries of a kind's stored runs, newest first.
+func (s *Service) History(ctx context.Context, kind string, projectID int64) ([]database.RunBrief, error) {
+	if !database.ValidRunKind(kind) {
+		return nil, ErrUnknownKind
+	}
+	return s.db.ListRuns(ctx, projectID, kind)
+}
+
+// Get returns one stored run; found is false if it does not exist.
+func (s *Service) Get(ctx context.Context, kind string, projectID, runID int64) (database.CommandRun, bool, error) {
+	if !database.ValidRunKind(kind) {
+		return database.CommandRun{}, false, ErrUnknownKind
+	}
+	r, err := s.db.GetRun(ctx, projectID, kind, runID)
+	if errors.Is(err, database.ErrNotFound) {
+		return database.CommandRun{}, false, nil
+	}
+	return r, err == nil, err
 }

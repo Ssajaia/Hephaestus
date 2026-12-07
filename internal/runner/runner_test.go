@@ -144,6 +144,22 @@ func TestRunTimeout(t *testing.T) {
 	}
 }
 
+func TestRunStopped(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	time.AfterFunc(300*time.Millisecond, cancel)
+	start := time.Now()
+	res, err := Run(ctx, Spec{Args: helper(t, "sleep")})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res.Status != StatusStopped || res.Error == "" {
+		t.Fatalf("got %+v", res)
+	}
+	if time.Since(start) > 15*time.Second {
+		t.Fatal("cancel did not stop the process promptly")
+	}
+}
+
 func TestRunTruncatesOutput(t *testing.T) {
 	res := run(t, Spec{Args: helper(t, "flood"), MaxOutput: 1000})
 	if !res.Truncated || len(res.Stdout) != 1000 || res.Status != StatusPassed {

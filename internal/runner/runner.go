@@ -20,6 +20,7 @@ const (
 	StatusFailed   = "failed"    // non-zero exit code
 	StatusTimedOut = "timed_out" // killed after the timeout
 	StatusError    = "error"     // could not be started
+	StatusStopped  = "stopped"   // cancelled by the user or by shutdown
 )
 
 // Defaults for Spec fields left zero.
@@ -87,13 +88,14 @@ func Run(ctx context.Context, spec Spec) (Result, error) {
 	case ctx.Err() == context.DeadlineExceeded:
 		res.Status = StatusTimedOut
 		res.Error = fmt.Sprintf("killed after exceeding the %s timeout", spec.Timeout)
+	case errors.Is(ctx.Err(), context.Canceled):
+		// Checked before the exit code: a killed process may report any code.
+		res.Status = StatusStopped
+		res.Error = "stopped before it finished"
 	case err == nil:
 		res.Status, res.ExitCode = StatusPassed, 0
 	case errors.As(err, &exitErr) && exitErr.ExitCode() >= 0:
 		res.Status, res.ExitCode = StatusFailed, exitErr.ExitCode()
-	case errors.Is(ctx.Err(), context.Canceled):
-		res.Status = StatusError
-		res.Error = "execution was cancelled"
 	default:
 		res.Status = StatusError
 		res.Error = startError(err, spec.Args[0])

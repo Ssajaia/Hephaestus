@@ -10,7 +10,7 @@ import (
 
 func TestDetectSecurity(t *testing.T) {
 	dir := t.TempDir()
-	if s := DetectSecurity(dir); len(s) != 1 || s[0].Tool != "trivy" {
+	if s := DetectSecurity(dir); len(s) != 3 || s[0].Tool != "trivy" || s[1].Tool != "grype" || s[2].Tool != "osv-scanner" {
 		t.Fatalf("empty dir: %+v", s)
 	}
 	touch(t, dir, "go.mod", "module x")
@@ -25,7 +25,7 @@ func TestDetectSecurity(t *testing.T) {
 	for _, s := range DetectSecurity(dir) {
 		tools = append(tools, s.Tool)
 	}
-	want := "trivy,govulncheck,yarn audit,pip-audit,cargo audit,composer audit,bundler-audit,dotnet"
+	want := "trivy,grype,osv-scanner,govulncheck,yarn audit,pip-audit,cargo audit,composer audit,bundler-audit,dotnet"
 	if got := strings.Join(tools, ","); got != want {
 		t.Fatalf("tools = %s\nwant    %s", got, want)
 	}
@@ -131,5 +131,92 @@ func TestParseTrivyReportMisconfigsAndFilter(t *testing.T) {
 	f := only.Findings[0]
 	if f.Kind != database.FindingMisconfig || f.ID != "AVD-DS-0002" || f.Line != 7 || f.Detail != "Add USER" || f.URL == "" {
 		t.Fatalf("finding = %+v", f)
+	}
+}
+
+const grypeSample = `{
+  "matches": [
+    {"vulnerability": {"id": "CVE-2024-0001", "severity": "High", "description": "A  long\n description",
+       "dataSource": "https://nvd.nist.gov/vuln/detail/CVE-2024-0001", "fix": {"versions": ["1.2.4"], "state": "fixed"}},
+     "artifact": {"name": "libssl", "version": "1.2.3", "type": "apk", "locations": [{"path": "/lib/apk/db/installed"}]}},
+    {"vulnerability": {"id": "GHSA-xxxx", "severity": "Negligible", "urls": ["https://github.com/advisories/GHSA-xxxx"], "fix": {"versions": [], "state": "not-fixed"}},
+     "artifact": {"name": "zlib", "version": "1.0", "locations": []}},
+    {"vulnerability": {"id": "CVE-2024-0002", "severity": "Critical", "fix": {"versions": []}},
+     "artifact": {"name": "busybox", "version": "1.36", "locations": [{"path": "/bin/busybox"}]}}
+  ],
+  "source": {"type": "directory", "target": "."}
+}`
+
+const osvSample = `{
+  "results": [{
+    "source": {"path": "/work/proj/package-lock.json", "type": "lockfile"},
+    "packages": [{
+      "package": {"name": "lodash", "version": "4.17.20", "ecosystem": "npm"},
+      "vulnerabilities": [
+        {"id": "GHSA-35jh-r3h4-6jhm", "summary": "Command injection in lodash", "aliases": ["CVE-2021-23337"],
+         "affected": [{"ranges": [{"type": "SEMVER", "events": [{"introduced": "0"}, {"fixed": "4.17.21"}]}]}]},
+        {"id": "CVE-2021-23337", "summary": "same issue under its CVE id"},
+        {"id": "GHSA-other", "summary": "Another issue"}
+      ],
+      "groups": [
+        {"ids": ["GHSA-35jh-r3h4-6jhm", "CVE-2021-23337"], "max_severity": "7.2"},
+        {"ids": ["GHSA-other"], "max_severity": ""}
+      ]
+    }]
+  }]
+}`
+
+func TestParseSecurityOutputGrype(t *testing.T) {
+	sum := ParseSecurityOutput(grypeSample, "")
+	if sum == nil || sum.Critical != 1 || sum.High != 1 || sum.Low != 1 || sum.Total() != 3 {
+		t.Fatalf("summary = %+v", sum)
+	}
+	f := sum.Findings
+	if f[0].ID != "CVE-2024-0002" || f[0].Target != "bin/busybox" {
+		t.Fatalf("first = %+v", f[0])
+	}
+	if f[1].Package != "libssl" || f[1].Installed != "1.2.3" || f[1].Fixed != "1.2.4" || f[1].Title != "A long description" || f[1].Target != "lib/apk/db/installed" {
+		t.Fatalf("second = %+v", f[1])
+	}
+	if f[2].URL != "https://github.com/advisories/GHSA-xxxx" || f[2].Fixed != "" {
+		t.Fatalf("third = %+v", f[2])
+	}
+	if empty := ParseSecurityOutput(`{"matches": []}`, ""); empty == nil || empty.Total() != 0 {
+		t.Fatalf("no matches = %+v", empty)
+	}
+}
+
+func TestParseSecurityOutputOSV(t *testing.T) {
+	sum := ParseSecurityOutput(osvSample, "/work/proj")
+	if sum == nil || sum.High != 1 || sum.Unknown != 1 || sum.Total() != 2 {
+		t.Fatalf("summary = %+v (aliases must count once)", sum)
+	}
+	f := sum.Findings[0]
+	if f.ID != "GHSA-35jh-r3h4-6jhm" || f.Package != "lodash" || f.Fixed != "4.17.21" || f.Target != "package-lock.json" ||
+		f.Title != "Command injection in lodash" || f.URL != "https://osv.dev/GHSA-35jh-r3h4-6jhm" {
+		t.Fatalf("finding = %+v", f)
+	}
+	if empty := ParseSecurityOutput(`{"results": []}`, ""); empty == nil || empty.Total() != 0 {
+		t.Fatalf("no results = %+v", empty)
+	}
+	for score, want := range map[string]string{"9.8": "critical", "7": "high", "5.5": "medium", "2": "low", "": "unknown", "x": "unknown"} {
+		if got := osvSeverity(score); got != want {
+			t.Errorf("osvSeverity(%q) = %s, want %s", score, got, want)
+		}
+	}
+}
+
+func TestParseSecurityOutputDetectsFormat(t *testing.T) {
+	if s := ParseSecurityOutput(trivySample, ""); s == nil || s.Total() != 4 {
+		t.Fatalf("trivy = %+v", s)
+	}
+	// OSV's lowercase "results" must not be read as Trivy's "Results".
+	if s := ParseSecurityOutput(osvSample, ""); s == nil || s.Total() != 2 {
+		t.Fatalf("osv = %+v", s)
+	}
+	for _, bad := range []string{"", "npm audit report", `{"foo": 1}`, `[1,2]`, `{"matches": [`} {
+		if ParseSecurityOutput(bad, "") != nil {
+			t.Errorf("%q parsed", bad)
+		}
 	}
 }

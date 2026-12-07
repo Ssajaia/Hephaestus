@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"path/filepath"
 	"sort"
+	"strconv"
 	"strings"
 
 	"github.com/ssajaia/hephaestus/internal/database"
@@ -16,16 +17,27 @@ import (
 // JSON output lets ParseTrivyJSON list them.
 const trivyCommand = "trivy fs --scanners vuln,secret --exit-code 1 --format json --quiet ."
 
+// grypeCommand and osvCommand scan the project with Grype and OSV-Scanner.
+// Both print JSON, which ParseSecurityOutput recognizes.
+const (
+	grypeCommand = "grype dir:. -o json"
+	osvCommand   = "osv-scanner scan source -r --format json ."
+)
+
 // securityMaxOutput allows large Trivy reports to be parsed. Only the first
 // DefaultMaxOutput bytes are kept for display.
 const securityMaxOutput = 32 << 20
 
-// DetectSecurity returns suggested security scan commands. Trivy covers every
-// ecosystem and comes first; the native audit tools follow as alternatives
-// (their output is shown as-is).
+// DetectSecurity returns suggested security scan commands. Trivy, Grype and
+// OSV-Scanner cover every ecosystem and their JSON output is listed as
+// findings; the native audit tools follow as alternatives (output shown as-is).
 func DetectSecurity(dir string) []Suggestion {
 	has := func(name string) bool { return globAny(dir, name) }
-	out := []Suggestion{{Tool: "trivy", Command: trivyCommand}}
+	out := []Suggestion{
+		{Tool: "trivy", Command: trivyCommand},
+		{Tool: "grype", Command: grypeCommand},
+		{Tool: "osv-scanner", Command: osvCommand},
+	}
 	add := func(tool, cmd string) { out = append(out, Suggestion{Tool: tool, Command: cmd}) }
 
 	if has("go.mod") {
@@ -175,4 +187,228 @@ func ParseTrivyReport(output string, keep func(target string) bool) *database.Se
 		sum.Findings = sum.Findings[:maxFindingsListed]
 	}
 	return sum
+}
+
+// ParseSecurityOutput reads the JSON report of Trivy, Grype or OSV-Scanner,
+// detected from its top-level keys. dir is the scanned directory, used to
+// shorten absolute paths. It returns nil for anything else.
+func ParseSecurityOutput(output, dir string) *database.SecuritySummary {
+	output = strings.TrimSpace(output)
+	if !strings.HasPrefix(output, "{") {
+		return nil
+	}
+	var top map[string]json.RawMessage // exact key matching, unlike structs
+	if err := json.Unmarshal([]byte(output), &top); err != nil {
+		return nil
+	}
+	has := func(k string) bool { _, ok := top[k]; return ok }
+	switch {
+	case has("matches"):
+		return parseGrype(output)
+	case has("results"):
+		return parseOSV(output, dir)
+	case has("Results"), has("SchemaVersion"):
+		return ParseTrivyReport(output, nil)
+	}
+	return nil
+}
+
+// finish counts findings by severity and sorts them, most severe first.
+func finish(findings []database.SecurityFinding) *database.SecuritySummary {
+	sum := &database.SecuritySummary{Findings: findings}
+	if sum.Findings == nil {
+		sum.Findings = []database.SecurityFinding{}
+	}
+	for i := range sum.Findings {
+		f := &sum.Findings[i]
+		switch f.Severity {
+		case "critical":
+			sum.Critical++
+		case "high":
+			sum.High++
+		case "medium":
+			sum.Medium++
+		case "low":
+			sum.Low++
+		default:
+			f.Severity = "unknown"
+			sum.Unknown++
+		}
+		f.Target = filepath.ToSlash(f.Target)
+	}
+	sort.SliceStable(sum.Findings, func(i, j int) bool {
+		a, b := sum.Findings[i], sum.Findings[j]
+		if severityRank[a.Severity] != severityRank[b.Severity] {
+			return severityRank[a.Severity] < severityRank[b.Severity]
+		}
+		if a.Target != b.Target {
+			return a.Target < b.Target
+		}
+		return a.ID < b.ID
+	})
+	if len(sum.Findings) > maxFindingsListed {
+		sum.Findings = sum.Findings[:maxFindingsListed]
+	}
+	return sum
+}
+
+type grypeReport struct {
+	Matches []struct {
+		Vulnerability struct {
+			ID          string   `json:"id"`
+			Severity    string   `json:"severity"`
+			Description string   `json:"description"`
+			DataSource  string   `json:"dataSource"`
+			URLs        []string `json:"urls"`
+			Fix         struct {
+				Versions []string `json:"versions"`
+			} `json:"fix"`
+		} `json:"vulnerability"`
+		Artifact struct {
+			Name      string `json:"name"`
+			Version   string `json:"version"`
+			Locations []struct {
+				Path string `json:"path"`
+			} `json:"locations"`
+		} `json:"artifact"`
+	} `json:"matches"`
+}
+
+// parseGrype reads `grype -o json` output.
+func parseGrype(output string) *database.SecuritySummary {
+	var rep grypeReport
+	if err := json.Unmarshal([]byte(output), &rep); err != nil {
+		return nil
+	}
+	var findings []database.SecurityFinding
+	for _, m := range rep.Matches {
+		v := m.Vulnerability
+		sev := strings.ToLower(v.Severity)
+		if sev == "negligible" {
+			sev = "low"
+		}
+		f := database.SecurityFinding{
+			Kind: database.FindingVulnerability, Severity: sev, ID: v.ID, Title: shorten(v.Description, 200),
+			Package: m.Artifact.Name, Installed: m.Artifact.Version, Fixed: strings.Join(v.Fix.Versions, ", "),
+			URL: v.DataSource,
+		}
+		if f.URL == "" && len(v.URLs) > 0 {
+			f.URL = v.URLs[0]
+		}
+		if len(m.Artifact.Locations) > 0 {
+			f.Target = strings.TrimPrefix(m.Artifact.Locations[0].Path, "/")
+		}
+		findings = append(findings, f)
+	}
+	return finish(findings)
+}
+
+type osvReport struct {
+	Results []struct {
+		Source struct {
+			Path string `json:"path"`
+		} `json:"source"`
+		Packages []struct {
+			Package struct {
+				Name    string `json:"name"`
+				Version string `json:"version"`
+			} `json:"package"`
+			Vulnerabilities []struct {
+				ID       string `json:"id"`
+				Summary  string `json:"summary"`
+				Affected []struct {
+					Ranges []struct {
+						Events []struct {
+							Fixed string `json:"fixed"`
+						} `json:"events"`
+					} `json:"ranges"`
+				} `json:"affected"`
+			} `json:"vulnerabilities"`
+			Groups []struct {
+				IDs         []string `json:"ids"`
+				MaxSeverity string   `json:"max_severity"`
+			} `json:"groups"`
+		} `json:"packages"`
+	} `json:"results"`
+}
+
+// osvSeverity maps a CVSS base score to a severity.
+func osvSeverity(score string) string {
+	n, err := strconv.ParseFloat(strings.TrimSpace(score), 64)
+	switch {
+	case err != nil || n <= 0:
+		return "unknown"
+	case n >= 9:
+		return "critical"
+	case n >= 7:
+		return "high"
+	case n >= 4:
+		return "medium"
+	}
+	return "low"
+}
+
+// parseOSV reads `osv-scanner --format json` output. Vulnerabilities that
+// OSV groups as aliases of each other (a CVE and its GHSA) count once.
+func parseOSV(output, dir string) *database.SecuritySummary {
+	var rep osvReport
+	if err := json.Unmarshal([]byte(output), &rep); err != nil {
+		return nil
+	}
+	var findings []database.SecurityFinding
+	for _, r := range rep.Results {
+		target := filepath.ToSlash(r.Source.Path)
+		if dir != "" {
+			if rel, err := filepath.Rel(dir, r.Source.Path); err == nil && !strings.HasPrefix(rel, "..") {
+				target = rel
+			}
+		}
+		for _, p := range r.Packages {
+			type vuln struct{ summary, fixed string }
+			byID := map[string]vuln{}
+			for _, v := range p.Vulnerabilities {
+				fixed := ""
+			ranges:
+				for _, a := range v.Affected {
+					for _, rg := range a.Ranges {
+						for _, e := range rg.Events {
+							if e.Fixed != "" {
+								fixed = e.Fixed
+								break ranges
+							}
+						}
+					}
+				}
+				byID[v.ID] = vuln{v.Summary, fixed}
+			}
+			add := func(id, severity string) {
+				v := byID[id]
+				findings = append(findings, database.SecurityFinding{
+					Kind: database.FindingVulnerability, Severity: severity, ID: id, Title: shorten(v.summary, 200),
+					Target: target, Package: p.Package.Name, Installed: p.Package.Version, Fixed: v.fixed,
+					URL: "https://osv.dev/" + id,
+				})
+			}
+			if len(p.Groups) == 0 {
+				for _, v := range p.Vulnerabilities {
+					add(v.ID, "unknown")
+				}
+				continue
+			}
+			for _, g := range p.Groups {
+				if len(g.IDs) > 0 {
+					add(g.IDs[0], osvSeverity(g.MaxSeverity))
+				}
+			}
+		}
+	}
+	return finish(findings)
+}
+
+func shorten(s string, n int) string {
+	s = strings.Join(strings.Fields(s), " ")
+	if len(s) > n {
+		return s[:n] + "…"
+	}
+	return s
 }
