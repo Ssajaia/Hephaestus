@@ -14,7 +14,6 @@ import (
 	"strings"
 	"time"
 
-	"github.com/ssajaia/hephaestus/internal/database"
 	"github.com/ssajaia/hephaestus/internal/dockerscan"
 	"github.com/ssajaia/hephaestus/internal/languages"
 	"github.com/ssajaia/hephaestus/internal/projects"
@@ -90,11 +89,6 @@ func (s *Server) routes() http.Handler {
 	mux.HandleFunc("POST /api/projects/{id}/stress/stop", s.handleStopStress)
 	mux.HandleFunc("GET /api/projects/{id}/stress/runs", s.handleStressHistory)
 	mux.HandleFunc("GET /api/projects/{id}/stress/runs/{runId}", s.handleStressRunByID)
-	// Test-specific paths from v0.2.0, kept for compatibility.
-	mux.HandleFunc("PUT /api/projects/{id}/test-command", withKind(database.RunKindTest, s.handleSetCommand))
-	mux.HandleFunc("POST /api/projects/{id}/test-runs", withKind(database.RunKindTest, s.handleRun))
-	mux.HandleFunc("GET /api/projects/{id}/test-runs/latest", withKind(database.RunKindTest, s.handleLatestRun))
-
 	mux.HandleFunc("/", s.handleNotFound)
 
 	return s.recoverer(s.logRequests(s.guard(mux)))

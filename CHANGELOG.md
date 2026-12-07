@@ -5,6 +5,46 @@ All notable changes to this project are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.8.0] - 2026-12-07
+
+### Added
+
+- `-version` flag (and `--version`) prints the build version and exits. A
+  release binary reports its tag (e.g. `heph v0.8.0`); a plain `go build`
+  reports `heph dev`.
+- A migration upgrade test that creates a database the way v0.1.0 would have
+  left it (only the first four migrations applied), opens it with the
+  current build, and checks the schema upgrades in place without losing the
+  existing project or its command. A second test checks that a database
+  schema newer than the running build understands is rejected instead of
+  silently misread.
+- CI: a `realtools` job on Linux, Windows and macOS installs Trivy, Grype,
+  OSV-Scanner and golangci-lint with `go install` and runs them against small
+  fixture projects, so the security and lint parsers are checked against
+  real tool output, not only sample JSON, on all three platforms.
+
+### Changed
+
+- **API cleanup.** The `/test-command`, `/test-runs` and `/test-runs/latest`
+  routes kept since v0.2.0 for compatibility are removed. Use
+  `/api/projects/{id}/commands/test`, `/api/projects/{id}/runs/test` and
+  `/api/projects/{id}/runs/test/latest`, which have done the same thing since
+  v0.6.5.
+- **No `/api/v1` prefix.** Heph is a local, single-user tool with one client
+  (its own UI), so a version prefix would add indirection without a second
+  consumer to protect. Before 1.0.0, a breaking change to a route or response
+  shape is called out under "Changed" here and bumps the minor version;
+  nothing is kept for compatibility across minor versions pre-1.0 beyond
+  what's documented in the README.
+
+### Upgrade notes
+
+- Anything still calling the removed `/test-command`, `/test-runs` or
+  `/test-runs/latest` routes gets `404` now; switch to the `/commands/test`
+  and `/runs/test` routes.
+- The database upgrade itself needs no action: opening an existing database
+  with this build applies any migrations it is missing, as always.
+
 ## [0.7.0] - 2026-12-07
 
 ### Added
@@ -217,7 +257,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Tests for configuration, database, project registration and HTTP handlers.
 - GitHub Actions workflow building and testing on Linux, Windows and macOS.
 
-[Unreleased]: https://github.com/Ssajaia/Hephaestus/compare/v0.7.0...HEAD
+[Unreleased]: https://github.com/Ssajaia/Hephaestus/compare/v0.8.0...HEAD
+[0.8.0]: https://github.com/Ssajaia/Hephaestus/compare/v0.7.0...v0.8.0
 [0.7.0]: https://github.com/Ssajaia/Hephaestus/compare/v0.6.5...v0.7.0
 [0.6.5]: https://github.com/Ssajaia/Hephaestus/compare/v0.6.4...v0.6.5
 [0.6.4]: https://github.com/Ssajaia/Hephaestus/compare/v0.4.0...v0.6.4

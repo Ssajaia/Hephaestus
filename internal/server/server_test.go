@@ -326,20 +326,20 @@ func TestTestRunFlow(t *testing.T) {
 	s.analyzer.Wait()
 	base := "/api/projects/" + jsonNum(p.ID)
 
-	if rec := do(t, s, "POST", base+"/test-runs", ""); rec.Code != http.StatusBadRequest {
+	if rec := do(t, s, "POST", base+"/runs/test", ""); rec.Code != http.StatusBadRequest {
 		t.Fatalf("run without command: %d", rec.Code)
 	}
-	if rec := do(t, s, "GET", base+"/test-runs/latest", ""); rec.Code != http.StatusNotFound {
+	if rec := do(t, s, "GET", base+"/runs/test/latest", ""); rec.Code != http.StatusNotFound {
 		t.Fatalf("latest before run: %d", rec.Code)
 	}
-	if rec := do(t, s, "PUT", base+"/test-command", `{"command":"go test \"x"}`); rec.Code != http.StatusBadRequest {
+	if rec := do(t, s, "PUT", base+"/commands/test", `{"command":"go test \"x"}`); rec.Code != http.StatusBadRequest {
 		t.Fatalf("invalid command: %d", rec.Code)
 	}
 
 	t.Setenv("HEPH_HELPER", "fail")
 	cmd := runner.JoinArgs([]string{os.Args[0], "-test.run=^TestHelperProcess$"})
 	body, _ := json.Marshal(map[string]string{"command": cmd})
-	if rec := do(t, s, "PUT", base+"/test-command", string(body)); rec.Code != http.StatusOK {
+	if rec := do(t, s, "PUT", base+"/commands/test", string(body)); rec.Code != http.StatusOK {
 		t.Fatalf("set command: %d %s", rec.Code, rec.Body)
 	}
 
@@ -380,7 +380,7 @@ func TestTestRunFlow(t *testing.T) {
 		t.Error("page does not show latest passing run")
 	}
 
-	if rec := do(t, s, "POST", "/api/projects/999/test-runs", ""); rec.Code != http.StatusNotFound {
+	if rec := do(t, s, "POST", "/api/projects/999/runs/test", ""); rec.Code != http.StatusNotFound {
 		t.Errorf("missing project: %d", rec.Code)
 	}
 }
@@ -394,9 +394,9 @@ func TestRunTestsMissingDirectory(t *testing.T) {
 	json.Unmarshal(rec.Body.Bytes(), &p)
 	s.analyzer.Wait()
 	base := "/api/projects/" + jsonNum(p.ID)
-	do(t, s, "PUT", base+"/test-command", `{"command":"go test ./..."}`)
+	do(t, s, "PUT", base+"/commands/test", `{"command":"go test ./..."}`)
 	os.Remove(dir)
-	if rec := do(t, s, "POST", base+"/test-runs", ""); rec.Code != http.StatusConflict {
+	if rec := do(t, s, "POST", base+"/runs/test", ""); rec.Code != http.StatusConflict {
 		t.Fatalf("run with missing dir: %d %s", rec.Code, rec.Body)
 	}
 }
@@ -427,7 +427,7 @@ func TestDetectedCommandAndSummaryOnPage(t *testing.T) {
 	// Simulate a stored run with a summary.
 	t.Setenv("HEPH_HELPER", "pass")
 	body, _ := json.Marshal(map[string]string{"command": runner.JoinArgs([]string{os.Args[0], "-test.run=^TestHelperProcess$"})})
-	do(t, s, "PUT", "/api/projects/"+jsonNum(p.ID)+"/test-command", string(body))
+	do(t, s, "PUT", "/api/projects/"+jsonNum(p.ID)+"/commands/test", string(body))
 	t.Setenv("HEPH_HELPER", "report") // fake test command writes a Surefire report
 	runAndWait(t, s, "/api/projects/"+jsonNum(p.ID), "test")
 

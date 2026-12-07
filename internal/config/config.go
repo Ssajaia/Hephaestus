@@ -65,6 +65,7 @@ func Load(args []string, getenv func(string) string) (Config, error) {
 	fs.StringVar(&cfg.Host, "host", cfg.Host, "host/IP to bind (env HEPH_HOST)")
 	fs.IntVar(&cfg.Port, "port", cfg.Port, "port to listen on (env HEPH_PORT)")
 	fs.StringVar(&cfg.DBPath, "db", cfg.DBPath, "path to the SQLite database file (env HEPH_DB)")
+	fs.Bool("version", false, "print the version and exit") // handled before flag parsing in main; listed here for -h
 	if err := fs.Parse(args); err != nil {
 		return Config{}, err
 	}

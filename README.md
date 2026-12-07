@@ -86,13 +86,15 @@ Open http://127.0.0.1:8080. Stop with Ctrl+C (graceful shutdown).
 
 ### Configuration
 
-| Flag    | Env var     | Default                              |
-|---------|-------------|--------------------------------------|
-| `-host` | `HEPH_HOST` | `127.0.0.1`                          |
-| `-port` | `HEPH_PORT` | `8080`                               |
-| `-db`   | `HEPH_DB`   | `<user config dir>/heph/heph.db`     |
+| Flag    | Env var     | Default                          |
+| ------- | ----------- | -------------------------------- |
+| `-host` | `HEPH_HOST` | `127.0.0.1`                      |
+| `-port` | `HEPH_PORT` | `8080`                           |
+| `-db`   | `HEPH_DB`   | `<user config dir>/heph/heph.db` |
 
 Flags override environment variables. The user config dir is `~/.config` on Linux, `~/Library/Application Support` on macOS, `%AppData%` on Windows. The database and its directory are created automatically.
+
+`heph -version` prints the build version and exits (a release binary reports its tag, e.g. `heph v0.8.0`; a plain `go build` reports `heph dev`).
 
 ## Usage
 
@@ -116,24 +118,24 @@ Excluded directories: `.git`, `node_modules`, `vendor`, `target`, `dist`, `build
 
 Heph checks the project root only and detects build tools, not test frameworks — the build tool runs whichever framework the project uses (JUnit, TestNG, Jest, RSpec, ...).
 
-| Found in project root | Suggested command |
-|---|---|
-| `mvnw` / `mvnw.cmd`, else `pom.xml` | `./mvnw -B test`, else `mvn -B test` |
-| `gradlew` / `gradlew.bat`, else `build.gradle(.kts)` / `settings.gradle(.kts)` | `./gradlew test --console=plain`, else `gradle test --console=plain` |
-| `go.mod` | `go test -v ./...` |
-| `Cargo.toml` | `cargo test` |
-| `*.sln`, `*.csproj`, `*.fsproj` | `dotnet test --logger "console;verbosity=normal"` |
-| `package.json` with a `test` script | `npm test`, or `yarn test` / `pnpm test` / `bun run test` when that lockfile exists |
-| `deno.json(c)` | `deno test` |
-| `pytest.ini`, `conftest.py`, or pytest config in `pyproject.toml` / `setup.cfg` / `tox.ini` | `python3 -m pytest -v` |
-| Python project with a `tests/` or `test/` folder (no pytest config) | `python3 -m unittest discover -v -s tests` |
-| `composer.json` with a `test` script, else `phpunit.xml(.dist)` | `composer test`, else `vendor/bin/phpunit` or `phpunit` |
-| `.rspec`, else `Rakefile` | `rspec --format documentation`, else `rake test` (prefixed with `bundle exec` when a `Gemfile` exists) |
-| `Package.swift` | `swift test` |
-| `pubspec.yaml` | `flutter test` for Flutter projects, else `dart test` |
-| `mix.exs` | `mix test --trace` |
-| `CMakeLists.txt` | `ctest --test-dir build --output-on-failure` (project must already be built in `build/`) |
-| `Makefile` with a `test` target | `make test` |
+| Found in project root                                                                       | Suggested command                                                                                      |
+| ------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------ |
+| `mvnw` / `mvnw.cmd`, else `pom.xml`                                                         | `./mvnw -B test`, else `mvn -B test`                                                                   |
+| `gradlew` / `gradlew.bat`, else `build.gradle(.kts)` / `settings.gradle(.kts)`              | `./gradlew test --console=plain`, else `gradle test --console=plain`                                   |
+| `go.mod`                                                                                    | `go test -v ./...`                                                                                     |
+| `Cargo.toml`                                                                                | `cargo test`                                                                                           |
+| `*.sln`, `*.csproj`, `*.fsproj`                                                             | `dotnet test --logger "console;verbosity=normal"`                                                      |
+| `package.json` with a `test` script                                                         | `npm test`, or `yarn test` / `pnpm test` / `bun run test` when that lockfile exists                    |
+| `deno.json(c)`                                                                              | `deno test`                                                                                            |
+| `pytest.ini`, `conftest.py`, or pytest config in `pyproject.toml` / `setup.cfg` / `tox.ini` | `python3 -m pytest -v`                                                                                 |
+| Python project with a `tests/` or `test/` folder (no pytest config)                         | `python3 -m unittest discover -v -s tests`                                                             |
+| `composer.json` with a `test` script, else `phpunit.xml(.dist)`                             | `composer test`, else `vendor/bin/phpunit` or `phpunit`                                                |
+| `.rspec`, else `Rakefile`                                                                   | `rspec --format documentation`, else `rake test` (prefixed with `bundle exec` when a `Gemfile` exists) |
+| `Package.swift`                                                                             | `swift test`                                                                                           |
+| `pubspec.yaml`                                                                              | `flutter test` for Flutter projects, else `dart test`                                                  |
+| `mix.exs`                                                                                   | `mix test --trace`                                                                                     |
+| `CMakeLists.txt`                                                                            | `ctest --test-dir build --output-on-failure` (project must already be built in `build/`)               |
+| `Makefile` with a `test` target                                                             | `make test`                                                                                            |
 
 On Windows, wrappers use their `.cmd` / `.bat` variants and Python uses `python`. When several tools are found, each appears as a chip that fills in its command.
 
@@ -145,19 +147,19 @@ After a run, Heph reads JUnit XML reports created or changed by that run from `t
 
 Like tests, Heph checks the project root and suggests the project's own linters. Each linter must be installed. Commands use the linter's one-issue-per-line format, so Heph can list the issues without writing report files into the project.
 
-| Found in project root | Suggested command |
-|---|---|
-| `go.mod` | `golangci-lint run`, and `go vet ./...` |
-| `package.json` with a `lint` script | `npm run lint` (or `yarn` / `pnpm` / `bun run lint` by lockfile) |
-| ESLint config (`eslint.config.*`, `.eslintrc*`) | `npx eslint .` |
-| Python project (`pyproject.toml`, `setup.py`, `setup.cfg`, `requirements.txt`, `ruff.toml`) | `ruff check . --output-format=concise` |
-| `Cargo.toml` | `cargo clippy --message-format=short` |
-| `pom.xml` with Checkstyle / PMD plugin | `mvn -B checkstyle:check` / `mvn -B pmd:check` (wrapper preferred) |
-| `build.gradle(.kts)` using Checkstyle or PMD | `gradle check -x test --console=plain` (wrapper preferred) |
-| `*.sln`, `*.csproj`, `*.fsproj` | `dotnet format --verify-no-changes` |
-| `phpstan.neon(.dist)` | `vendor/bin/phpstan analyse --error-format=raw --no-progress` |
-| `.rubocop.yml` or `Gemfile` | `rubocop --format emacs` (with `bundle exec` when a `Gemfile` exists) |
-| `*.sh` in the root or `scripts/` | `shellcheck -f gcc <scripts>` |
+| Found in project root                                                                       | Suggested command                                                     |
+| ------------------------------------------------------------------------------------------- | --------------------------------------------------------------------- |
+| `go.mod`                                                                                    | `golangci-lint run`, and `go vet ./...`                               |
+| `package.json` with a `lint` script                                                         | `npm run lint` (or `yarn` / `pnpm` / `bun run lint` by lockfile)      |
+| ESLint config (`eslint.config.*`, `.eslintrc*`)                                             | `npx eslint .`                                                        |
+| Python project (`pyproject.toml`, `setup.py`, `setup.cfg`, `requirements.txt`, `ruff.toml`) | `ruff check . --output-format=concise`                                |
+| `Cargo.toml`                                                                                | `cargo clippy --message-format=short`                                 |
+| `pom.xml` with Checkstyle / PMD plugin                                                      | `mvn -B checkstyle:check` / `mvn -B pmd:check` (wrapper preferred)    |
+| `build.gradle(.kts)` using Checkstyle or PMD                                                | `gradle check -x test --console=plain` (wrapper preferred)            |
+| `*.sln`, `*.csproj`, `*.fsproj`                                                             | `dotnet format --verify-no-changes`                                   |
+| `phpstan.neon(.dist)`                                                                       | `vendor/bin/phpstan analyse --error-format=raw --no-progress`         |
+| `.rubocop.yml` or `Gemfile`                                                                 | `rubocop --format emacs` (with `bundle exec` when a `Gemfile` exists) |
+| `*.sh` in the root or `scripts/`                                                            | `shellcheck -f gcc <scripts>`                                         |
 
 Recognized output shapes: `file:line:col: message` (go vet, golangci-lint, Ruff, Clippy, ShellCheck, RuboCop, PHPStan), ESLint's default "stylish" output, MSBuild `file(line,col): warning CODE: message` (dotnet), and Maven `[WARN] file:[line,col] message` (Checkstyle). Only lines pointing to files that exist in the project are counted as issues. Other linters still work; their output appears in the console without the issue list.
 
@@ -165,19 +167,19 @@ Recognized output shapes: `file:line:col: message` (go vet, golangci-lint, Ruff,
 
 Trivy is suggested first, followed by Grype and OSV-Scanner. Heph detects which format the output has (Trivy, Grype or OSV JSON), so any of them can be used. Grype and OSV-Scanner have their own databases, so you are not tied to one vendor. Trivy: it reads the lockfiles of Go, npm/Yarn/pnpm, Python, Rust, Java (Maven/Gradle), .NET, PHP and Ruby projects and also finds secrets in source files. The command uses `--exit-code 1`, so a scan with findings shows **FINDINGS**, and JSON output, so Heph can list them. The native audit tools below are suggested as alternatives; their output is shown as-is, without a findings list.
 
-| Found in project root | Alternative command |
-|---|---|
-| `go.mod` | `govulncheck ./...` |
-| `pnpm-lock.yaml` / `yarn.lock` / `package.json` | `pnpm audit` / `yarn audit` / `npm audit` |
-| `pyproject.toml`, `requirements.txt`, `setup.py`, `Pipfile` | `pip-audit` |
-| `Cargo.toml` | `cargo audit` |
-| `composer.json` | `composer audit` |
-| `Gemfile.lock` | `bundle audit check` |
-| `*.sln`, `*.csproj`, `*.fsproj` | `dotnet list package --vulnerable --include-transitive` |
+| Found in project root                                       | Alternative command                                     |
+| ----------------------------------------------------------- | ------------------------------------------------------- |
+| `go.mod`                                                    | `govulncheck ./...`                                     |
+| `pnpm-lock.yaml` / `yarn.lock` / `package.json`             | `pnpm audit` / `yarn audit` / `npm audit`               |
+| `pyproject.toml`, `requirements.txt`, `setup.py`, `Pipfile` | `pip-audit`                                             |
+| `Cargo.toml`                                                | `cargo audit`                                           |
+| `composer.json`                                             | `composer audit`                                        |
+| `Gemfile.lock`                                              | `bundle audit check`                                    |
+| `*.sln`, `*.csproj`, `*.fsproj`                             | `dotnet list package --vulnerable --include-transitive` |
 
 ### Docker mode
 
-Set **Docker image** in a panel (or click a *… in Docker* chip) and Heph runs
+Set **Docker image** in a panel (or click a _… in Docker_ chip) and Heph runs
 
 ```
 docker run --rm --init --mount <project>:/work --mount heph-cache:/root/.cache -w /work --entrypoint "" <image> <command>
@@ -205,36 +207,40 @@ The **Docker** page scans Docker artifacts with [Trivy](https://trivy.dev), whic
 
 ## REST API
 
-| Method | Path | Description |
-|---|---|---|
-| GET | `/api/health` | Liveness check |
-| GET | `/api/projects` | List projects |
-| POST | `/api/projects` | Register `{"path": "/abs/dir"}` → 201 / 400 / 409 |
-| GET | `/api/projects/{id}` | Get one project → 200 / 404 |
-| DELETE | `/api/projects/{id}` | Remove registration → 204 / 404 |
-| GET | `/api/projects/{id}/languages` | Language statistics and analysis status |
-| POST | `/api/projects/{id}/languages/scan` | Start a rescan in the background → 202 |
-| PUT | `/api/projects/{id}/commands/{kind}` | Save the command (and optionally `image`) for `test`, `lint` or `security`; empty clears it |
-| POST | `/api/projects/{id}/runs/{kind}` | Start a `test`, `lint` or `security` run in the background → 202 / 400 / 404 / 409 |
-| GET | `/api/projects/{id}/runs/{kind}` | History, newest first (last 20, without output) → 200 |
-| GET | `/api/projects/{id}/runs/{kind}/latest` | Most recent run of that kind → 200 / 404 |
-| GET | `/api/projects/{id}/runs/{kind}/status` | `{running, startedAt, command}` → 200 |
-| POST | `/api/projects/{id}/runs/{kind}/stop` | Stop the running run; it is saved as `stopped` → 200 / 409 |
-| GET | `/api/projects/{id}/runs/{kind}/{runId}` | One stored run with its output → 200 / 404 |
-| GET | `/api/projects/{id}/stress/runs` | Stress test history → 200 |
-| GET | `/api/projects/{id}/stress/runs/{runId}` | One stress test with its series → 200 / 404 |
-| GET | `/api/docker/scans` | Latest result per scanned Docker target |
-| GET | `/api/docker/status` | Progress of the running Docker scan |
-| POST | `/api/docker/scan-projects` | Scan Dockerfiles and base images of all projects → 202 / 400 / 409 |
-| POST | `/api/docker/scan` | Scan one target `{"kind": "image" or "dockerfile", "target": "..."}` → 202 / 400 / 409 |
-| POST | `/api/docker/stop` | Stop the running Docker scan → 204 / 409 |
-| DELETE | `/api/docker/scans/{id}` | Remove a stored result → 204 / 404 |
-| POST | `/api/projects/{id}/stress` | Start a stress test `{"url": "http://localhost:8080/", "vus": 10, "durationS": 30}` → 202 / 400 / 409 |
-| POST | `/api/projects/{id}/stress/stop` | Stop the running stress test → 204 / 409 |
-| GET | `/api/projects/{id}/stress` | Running test with live results, or the latest stored one → 200 / 404 |
-| PUT | `/api/projects/{id}/test-command` | Same as `commands/test` (kept for compatibility) |
-| POST | `/api/projects/{id}/test-runs` | Same as `runs/test` |
-| GET | `/api/projects/{id}/test-runs/latest` | Same as `runs/test/latest` |
+All endpoints are unversioned (`/api/...`, no `/api/v1`): Heph is a local
+single-user tool with one client (its own UI), so a version prefix would add
+indirection without a second consumer to protect. Before 1.0.0, a breaking
+change to a response shape or a route is called out under "Changed" in the
+changelog and bumps the minor version; nothing is kept for compatibility
+across minor versions pre-1.0 except what is documented here.
+
+| Method | Path                                     | Description                                                                                           |
+| ------ | ---------------------------------------- | ----------------------------------------------------------------------------------------------------- |
+| GET    | `/api/health`                            | Liveness check                                                                                        |
+| GET    | `/api/projects`                          | List projects                                                                                         |
+| POST   | `/api/projects`                          | Register `{"path": "/abs/dir"}` → 201 / 400 / 409                                                     |
+| GET    | `/api/projects/{id}`                     | Get one project → 200 / 404                                                                           |
+| DELETE | `/api/projects/{id}`                     | Remove registration → 204 / 404                                                                       |
+| GET    | `/api/projects/{id}/languages`           | Language statistics and analysis status                                                               |
+| POST   | `/api/projects/{id}/languages/scan`      | Start a rescan in the background → 202                                                                |
+| PUT    | `/api/projects/{id}/commands/{kind}`     | Save the command (and optionally `image`) for `test`, `lint` or `security`; empty clears it           |
+| POST   | `/api/projects/{id}/runs/{kind}`         | Start a `test`, `lint` or `security` run in the background → 202 / 400 / 404 / 409                    |
+| GET    | `/api/projects/{id}/runs/{kind}`         | History, newest first (last 20, without output) → 200                                                 |
+| GET    | `/api/projects/{id}/runs/{kind}/latest`  | Most recent run of that kind → 200 / 404                                                              |
+| GET    | `/api/projects/{id}/runs/{kind}/status`  | `{running, startedAt, command}` → 200                                                                 |
+| POST   | `/api/projects/{id}/runs/{kind}/stop`    | Stop the running run; it is saved as `stopped` → 200 / 409                                            |
+| GET    | `/api/projects/{id}/runs/{kind}/{runId}` | One stored run with its output → 200 / 404                                                            |
+| GET    | `/api/projects/{id}/stress/runs`         | Stress test history → 200                                                                             |
+| GET    | `/api/projects/{id}/stress/runs/{runId}` | One stress test with its series → 200 / 404                                                           |
+| GET    | `/api/docker/scans`                      | Latest result per scanned Docker target                                                               |
+| GET    | `/api/docker/status`                     | Progress of the running Docker scan                                                                   |
+| POST   | `/api/docker/scan-projects`              | Scan Dockerfiles and base images of all projects → 202 / 400 / 409                                    |
+| POST   | `/api/docker/scan`                       | Scan one target `{"kind": "image" or "dockerfile", "target": "..."}` → 202 / 400 / 409                |
+| POST   | `/api/docker/stop`                       | Stop the running Docker scan → 204 / 409                                                              |
+| DELETE | `/api/docker/scans/{id}`                 | Remove a stored result → 204 / 404                                                                    |
+| POST   | `/api/projects/{id}/stress`              | Start a stress test `{"url": "http://localhost:8080/", "vus": 10, "durationS": 30}` → 202 / 400 / 409 |
+| POST   | `/api/projects/{id}/stress/stop`         | Stop the running stress test → 204 / 409                                                              |
+| GET    | `/api/projects/{id}/stress`              | Running test with live results, or the latest stored one → 200 / 404                                  |
 
 Errors are returned as `{"error": "message"}`.
 
@@ -263,25 +269,25 @@ web/                 embedded templates/ and static/
 
 ## Troubleshooting
 
-| Problem | Fix |
-|---|---|
-| `listen on 127.0.0.1:8080: address already in use` | Another program uses the port. Start with `-port 9090`. |
-| Console shows `command "mvn" not found` (or similar) | The tool isn't installed or isn't on `PATH` for the user running Heph. Install it, or enter the full path to the executable. |
-| `npm test` fails with missing modules | Dependencies aren't installed. Run `npm install` in the project first. The same applies to `bundle install`, `composer install`, `pip install` and others. |
-| Gradle run shows output but no test list | Gradle skipped tests because nothing changed, so no new report was written. Add `--rerun-tasks` to the command. |
-| CTest reports no tests | The project must be configured and built in `build/` first, e.g. `cmake -B build && cmake --build build`. |
-| Command with `&&`, `\|` or `VAR=value` doesn't work | Commands run without a shell. Call a shell explicitly: `sh -c "npm ci && npm test"` or `cmd /c "npm ci && npm test"`. |
-| Windows: `python3` not found | Heph suggests `python` on Windows. If you saved `python3`, clear the field or change it. |
-| Code quality shows output but no issue list | The linter's output format isn't recognized, or it reported paths outside the project. Use the suggested command (it selects a supported format). |
-| Security scan fails on first run | Trivy downloads its vulnerability database (tens of MB) on first use and needs internet. Run `trivy fs .` once in a terminal to see the error. |
-| Security shows output but no findings list | Only Trivy, Grype and OSV-Scanner JSON output is parsed. Keep JSON output in the command; other audit tools show raw output. |
-| Docker page: "Trivy is not installed" | Install Trivy and make sure `trivy` works in a terminal, then restart Heph so it sees the new PATH. |
-| Docker page: an image shows an error | Trivy could not read the image. Check the name and tag, that you are online for registry images, and that the Docker daemon is running for local ones. |
-| "Docker is not running" | Start Docker Desktop or the Docker service, then run again. |
-| "Docker could not find that image" | Check the image name and tag, and that you are online for the first pull. |
-| `golangci-lint` not found | Install it, or use the **go vet** chip, which needs only Go. |
-| Run stops after 10 minutes with TIMED OUT | Runs are limited to 10 minutes. Run a smaller test selection. |
-| Project shows a **missing** badge | The registered directory was moved, renamed or deleted. Remove the registration and add the new path. |
+| Problem                                              | Fix                                                                                                                                                        |
+| ---------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `listen on 127.0.0.1:8080: address already in use`   | Another program uses the port. Start with `-port 9090`.                                                                                                    |
+| Console shows `command "mvn" not found` (or similar) | The tool isn't installed or isn't on `PATH` for the user running Heph. Install it, or enter the full path to the executable.                               |
+| `npm test` fails with missing modules                | Dependencies aren't installed. Run `npm install` in the project first. The same applies to `bundle install`, `composer install`, `pip install` and others. |
+| Gradle run shows output but no test list             | Gradle skipped tests because nothing changed, so no new report was written. Add `--rerun-tasks` to the command.                                            |
+| CTest reports no tests                               | The project must be configured and built in `build/` first, e.g. `cmake -B build && cmake --build build`.                                                  |
+| Command with `&&`, `\|` or `VAR=value` doesn't work  | Commands run without a shell. Call a shell explicitly: `sh -c "npm ci && npm test"` or `cmd /c "npm ci && npm test"`.                                      |
+| Windows: `python3` not found                         | Heph suggests `python` on Windows. If you saved `python3`, clear the field or change it.                                                                   |
+| Code quality shows output but no issue list          | The linter's output format isn't recognized, or it reported paths outside the project. Use the suggested command (it selects a supported format).          |
+| Security scan fails on first run                     | Trivy downloads its vulnerability database (tens of MB) on first use and needs internet. Run `trivy fs .` once in a terminal to see the error.             |
+| Security shows output but no findings list           | Only Trivy, Grype and OSV-Scanner JSON output is parsed. Keep JSON output in the command; other audit tools show raw output.                               |
+| Docker page: "Trivy is not installed"                | Install Trivy and make sure `trivy` works in a terminal, then restart Heph so it sees the new PATH.                                                        |
+| Docker page: an image shows an error                 | Trivy could not read the image. Check the name and tag, that you are online for registry images, and that the Docker daemon is running for local ones.     |
+| "Docker is not running"                              | Start Docker Desktop or the Docker service, then run again.                                                                                                |
+| "Docker could not find that image"                   | Check the image name and tag, and that you are online for the first pull.                                                                                  |
+| `golangci-lint` not found                            | Install it, or use the **go vet** chip, which needs only Go.                                                                                               |
+| Run stops after 10 minutes with TIMED OUT            | Runs are limited to 10 minutes. Run a smaller test selection.                                                                                              |
+| Project shows a **missing** badge                    | The registered directory was moved, renamed or deleted. Remove the registration and add the new path.                                                      |
 
 ## Roadmap
 

@@ -111,14 +111,6 @@ func (s *Server) loadPanels(ctx context.Context, projectID int64, dir string, qu
 	return views, nil
 }
 
-// withKind serves a {kind} handler on a path without a {kind} segment.
-func withKind(kind string, h http.HandlerFunc) http.HandlerFunc {
-	return func(w http.ResponseWriter, r *http.Request) {
-		r.SetPathValue("kind", kind)
-		h(w, r)
-	}
-}
-
 // parseKind validates the {kind} path segment.
 func parseKind(w http.ResponseWriter, r *http.Request) (string, bool) {
 	kind := r.PathValue("kind")

@@ -19,9 +19,16 @@ import (
 	"github.com/ssajaia/hephaestus/internal/runner"
 	"github.com/ssajaia/hephaestus/internal/server"
 	"github.com/ssajaia/hephaestus/internal/stress"
+	"github.com/ssajaia/hephaestus/internal/version"
 )
 
 func main() {
+	for _, a := range os.Args[1:] {
+		if a == "-version" || a == "--version" {
+			fmt.Println("heph", version.Version)
+			return
+		}
+	}
 	if err := run(); err != nil {
 		if errors.Is(err, flag.ErrHelp) {
 			os.Exit(0)
