@@ -37,6 +37,7 @@ func run() error {
 		return err
 	}
 	log := slog.New(slog.NewTextHandler(os.Stderr, &slog.HandlerOptions{Level: slog.LevelInfo}))
+	slog.SetDefault(log)
 
 	if !cfg.IsLoopback() {
 		log.Warn("binding to a non-loopback address; Heph has no authentication and anyone who can reach this address can register paths on this machine", "host", cfg.Host)
@@ -61,7 +62,10 @@ func run() error {
 	scans := dockerscan.NewManager(db, log)
 	defer scans.Close() // runs before db.Close: stops a running scan first
 
-	srv, err := server.New(projects.NewService(db), analyzer, runner.NewService(db, 0), load, scans, log, cfg.IsLoopback())
+	runs := runner.NewService(db, 0)
+	defer runs.Close() // runs before db.Close: stops running commands and saves them as stopped
+
+	srv, err := server.New(projects.NewService(db), analyzer, runs, load, scans, log, cfg.IsLoopback())
 	if err != nil {
 		return err
 	}
