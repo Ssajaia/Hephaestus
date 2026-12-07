@@ -183,20 +183,21 @@ func (db *DB) InsertRun(ctx context.Context, r CommandRun) (CommandRun, error) {
 	return r, nil
 }
 
-// LatestRun returns the most recent run of a kind for a project, or ErrNotFound.
-func (db *DB) LatestRun(ctx context.Context, projectID int64, kind string) (CommandRun, error) {
+const runColumns = `id, project_id, kind, command, status, exit_code, duration_ms, stdout, stderr, truncated, error, started_at, summary, lint_summary, security_summary`
+
+type rowScanner interface{ Scan(dest ...any) error }
+
+// scanRun reads a row selected with runColumns.
+func scanRun(row rowScanner) (CommandRun, error) {
 	var r CommandRun
 	var started, summary, lint, security string
-	err := db.sql.QueryRowContext(ctx, `
-		SELECT id, project_id, kind, command, status, exit_code, duration_ms, stdout, stderr, truncated, error, started_at, summary, lint_summary, security_summary
-		FROM command_runs WHERE project_id = ? AND kind = ? ORDER BY id DESC LIMIT 1`, projectID, kind).
-		Scan(&r.ID, &r.ProjectID, &r.Kind, &r.Command, &r.Status, &r.ExitCode, &r.DurationMS,
-			&r.Stdout, &r.Stderr, &r.Truncated, &r.Error, &started, &summary, &lint, &security)
+	err := row.Scan(&r.ID, &r.ProjectID, &r.Kind, &r.Command, &r.Status, &r.ExitCode, &r.DurationMS,
+		&r.Stdout, &r.Stderr, &r.Truncated, &r.Error, &started, &summary, &lint, &security)
 	if errors.Is(err, sql.ErrNoRows) {
 		return CommandRun{}, ErrNotFound
 	}
 	if err != nil {
-		return CommandRun{}, fmt.Errorf("latest run: %w", err)
+		return CommandRun{}, fmt.Errorf("scan run: %w", err)
 	}
 	if r.StartedAt, err = time.Parse(timeLayout, started); err != nil {
 		return CommandRun{}, fmt.Errorf("parse started_at: %w", err)
@@ -220,6 +221,79 @@ func (db *DB) LatestRun(ctx context.Context, projectID int64, kind string) (Comm
 		}
 	}
 	return r, nil
+}
+
+// LatestRun returns the most recent run of a kind for a project, or ErrNotFound.
+func (db *DB) LatestRun(ctx context.Context, projectID int64, kind string) (CommandRun, error) {
+	return scanRun(db.sql.QueryRowContext(ctx,
+		`SELECT `+runColumns+` FROM command_runs WHERE project_id = ? AND kind = ? ORDER BY id DESC LIMIT 1`,
+		projectID, kind))
+}
+
+// GetRun returns one run of a project and kind, or ErrNotFound.
+func (db *DB) GetRun(ctx context.Context, projectID int64, kind string, id int64) (CommandRun, error) {
+	return scanRun(db.sql.QueryRowContext(ctx,
+		`SELECT `+runColumns+` FROM command_runs WHERE project_id = ? AND kind = ? AND id = ?`,
+		projectID, kind, id))
+}
+
+// RunBrief is a run without its output and detail lists: enough to show a
+// history row. The summaries keep their counts only.
+type RunBrief struct {
+	ID         int64            `json:"id"`
+	Status     string           `json:"status"`
+	ExitCode   int              `json:"exitCode"`
+	DurationMS int64            `json:"durationMs"`
+	StartedAt  time.Time        `json:"startedAt"`
+	Command    string           `json:"command"`
+	Summary    *TestSummary     `json:"summary"`
+	Lint       *LintSummary     `json:"lint"`
+	Security   *SecuritySummary `json:"security"`
+}
+
+// ListRuns returns a kind's stored runs for a project, newest first.
+func (db *DB) ListRuns(ctx context.Context, projectID int64, kind string) ([]RunBrief, error) {
+	rows, err := db.sql.QueryContext(ctx,
+		`SELECT id, status, exit_code, duration_ms, started_at, command, summary, lint_summary, security_summary
+		 FROM command_runs WHERE project_id = ? AND kind = ? ORDER BY id DESC`, projectID, kind)
+	if err != nil {
+		return nil, fmt.Errorf("list runs: %w", err)
+	}
+	defer rows.Close()
+	out := []RunBrief{}
+	for rows.Next() {
+		var b RunBrief
+		var started, summary, lint, security string
+		if err := rows.Scan(&b.ID, &b.Status, &b.ExitCode, &b.DurationMS, &started, &b.Command, &summary, &lint, &security); err != nil {
+			return nil, fmt.Errorf("scan run: %w", err)
+		}
+		if b.StartedAt, err = time.Parse(timeLayout, started); err != nil {
+			return nil, fmt.Errorf("parse started_at: %w", err)
+		}
+		if summary != "" {
+			b.Summary = &TestSummary{}
+			if err := json.Unmarshal([]byte(summary), b.Summary); err != nil {
+				return nil, fmt.Errorf("decode summary: %w", err)
+			}
+			b.Summary.Cases, b.Summary.Failures = nil, nil
+		}
+		if lint != "" {
+			b.Lint = &LintSummary{}
+			if err := json.Unmarshal([]byte(lint), b.Lint); err != nil {
+				return nil, fmt.Errorf("decode lint summary: %w", err)
+			}
+			b.Lint.Issues = nil
+		}
+		if security != "" {
+			b.Security = &SecuritySummary{}
+			if err := json.Unmarshal([]byte(security), b.Security); err != nil {
+				return nil, fmt.Errorf("decode security summary: %w", err)
+			}
+			b.Security.Findings = nil
+		}
+		out = append(out, b)
+	}
+	return out, rows.Err()
 }
 
 // encodeJSON returns "" for a nil pointer, otherwise its JSON encoding.

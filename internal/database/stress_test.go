@@ -44,3 +44,37 @@ func TestStressRuns(t *testing.T) {
 		t.Fatalf("kept %d runs, want %d (%v)", n, keepStressRuns, err)
 	}
 }
+
+func TestListAndGetStressRuns(t *testing.T) {
+	db, err := Open(filepath.Join(t.TempDir(), "heph.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	ctx := context.Background()
+	p, _ := db.InsertProject(ctx, "p", "/p", time.Now())
+	q, _ := db.InsertProject(ctx, "q", "/q", time.Now())
+	var ids []int64
+	for i := 1; i <= 3; i++ {
+		r, err := db.InsertStressRun(ctx, StressRun{ProjectID: p.ID, URL: "http://localhost/", VUs: i, Status: StressDone,
+			Series: []StressPoint{{Requests: 5}}, StartedAt: time.Now()})
+		if err != nil {
+			t.Fatal(err)
+		}
+		ids = append(ids, r.ID)
+	}
+	list, err := db.ListStressRuns(ctx, p.ID)
+	if err != nil || len(list) != 3 || list[0].ID != ids[2] || list[0].VUs != 3 || list[0].Series != nil {
+		t.Fatalf("list = %+v, %v", list, err)
+	}
+	if l, _ := db.ListStressRuns(ctx, q.ID); len(l) != 0 {
+		t.Fatalf("other project's list = %+v", l)
+	}
+	r, err := db.GetStressRun(ctx, p.ID, ids[0])
+	if err != nil || r.VUs != 1 || len(r.Series) != 1 {
+		t.Fatalf("get = %+v, %v", r, err)
+	}
+	if _, err := db.GetStressRun(ctx, q.ID, ids[0]); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("other project: %v", err)
+	}
+}

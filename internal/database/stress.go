@@ -105,3 +105,48 @@ func (db *DB) LatestStressRun(ctx context.Context, projectID int64) (StressRun, 
 	r.ID = id
 	return r, nil
 }
+
+// ListStressRuns returns a project's stored stress tests, newest first,
+// without their per-second series.
+func (db *DB) ListStressRuns(ctx context.Context, projectID int64) ([]StressRun, error) {
+	rows, err := db.sql.QueryContext(ctx,
+		`SELECT id, result FROM stress_runs WHERE project_id = ? ORDER BY id DESC`, projectID)
+	if err != nil {
+		return nil, fmt.Errorf("list stress runs: %w", err)
+	}
+	defer rows.Close()
+	out := []StressRun{}
+	for rows.Next() {
+		var id int64
+		var result string
+		if err := rows.Scan(&id, &result); err != nil {
+			return nil, fmt.Errorf("scan stress run: %w", err)
+		}
+		var r StressRun
+		if err := json.Unmarshal([]byte(result), &r); err != nil {
+			return nil, fmt.Errorf("decode stress run: %w", err)
+		}
+		r.ID, r.Series = id, nil
+		out = append(out, r)
+	}
+	return out, rows.Err()
+}
+
+// GetStressRun returns one stored stress test of a project, or ErrNotFound.
+func (db *DB) GetStressRun(ctx context.Context, projectID, id int64) (StressRun, error) {
+	var result string
+	err := db.sql.QueryRowContext(ctx,
+		`SELECT result FROM stress_runs WHERE project_id = ? AND id = ?`, projectID, id).Scan(&result)
+	if errors.Is(err, sql.ErrNoRows) {
+		return StressRun{}, ErrNotFound
+	}
+	if err != nil {
+		return StressRun{}, fmt.Errorf("get stress run: %w", err)
+	}
+	var r StressRun
+	if err := json.Unmarshal([]byte(result), &r); err != nil {
+		return StressRun{}, fmt.Errorf("decode stress run: %w", err)
+	}
+	r.ID = id
+	return r, nil
+}
