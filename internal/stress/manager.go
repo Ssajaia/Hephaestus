@@ -141,3 +141,13 @@ func (m *Manager) Close() {
 	m.cancel()
 	m.wg.Wait()
 }
+
+// History returns a project's stored tests, newest first, without series.
+func (m *Manager) History(ctx context.Context, projectID int64) ([]database.StressRun, error) {
+	return m.db.ListStressRuns(ctx, projectID)
+}
+
+// Get returns one stored test of a project, or database.ErrNotFound.
+func (m *Manager) Get(ctx context.Context, projectID, id int64) (database.StressRun, error) {
+	return m.db.GetStressRun(ctx, projectID, id)
+}
