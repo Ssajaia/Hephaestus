@@ -108,9 +108,12 @@ func TestRealGolangciLint(t *testing.T) {
 	requireTool(t, "golangci-lint")
 	dir := t.TempDir()
 	writeFile(t, filepath.Join(dir, "go.mod"), "module realtools-lint-fixture\n\ngo 1.21\n")
-	writeFile(t, filepath.Join(dir, "main.go"), "package main\n\nimport \"fmt\"\n\nfunc main() {\n\tvar x int\n\tfmt.Println(\"hi\")\n}\n")
+	// x compiles fine (it's used below) but the assignment of 1 is
+	// overwritten before it's read, which ineffassign (a default linter)
+	// flags without the file failing to build.
+	writeFile(t, filepath.Join(dir, "main.go"), "package main\n\nimport \"fmt\"\n\nfunc main() {\n\tx := 1\n\tx = 2\n\tfmt.Println(x)\n}\n")
 	out := runTool(t, dir, 2*time.Minute, "golangci-lint", "run")
-	if !strings.Contains(out, "x") {
-		t.Fatalf("expected golangci-lint to flag the unused variable; got: %s", out)
+	if !strings.Contains(out, "ineffassign") {
+		t.Fatalf("expected golangci-lint to flag the ineffectual assignment; got: %s", out)
 	}
 }
