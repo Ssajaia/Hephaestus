@@ -97,6 +97,10 @@
       </div>
       <div class="console-note error" data-stress-error hidden></div>
     </div>
+    <details class="history" data-stress-history hidden>
+      <summary>History <span class="muted" data-stress-history-count></span></summary>
+      <table class="table history-table"><tbody data-stress-history-rows></tbody></table>
+    </details>
     <div class="empty" data-stress-empty>
       <p class="empty-title">No stress tests yet</p>
       <p class="muted">Start your app, enter its URL and click “Start test”.</p>
@@ -135,15 +139,16 @@
 
   <div class="console-wrap">
     <div class="console running" data-console-running {{if not .Running}}hidden{{end}}>
-      <div class="console-head"><span class="console-status">RUNNING</span><span class="console-meta" data-elapsed></span></div>
+      <div class="console-head"><span class="console-status">RUNNING</span><span class="console-meta" data-elapsed></span><button class="btn danger console-stop" type="button" data-stop-run>Stop</button></div>
       <pre class="console-body"><span class="console-prompt">$</span> <span data-running-command>{{.Command}}</span>
 <span class="console-dim">Waiting for the command to finish…</span></pre>
     </div>
 
+    {{if and .HasRun (not .IsLatest)}}<p class="hint older-run" data-console-result>Showing an older run. <a href="/projects/{{.ProjectID}}#{{.Kind}}-panel">Show the latest</a></p>{{end}}
     {{if .HasRun}}{{with .Run}}
     <div class="console {{.Status}}" data-console-result>
       <div class="console-head">
-        <span class="console-status">{{if eq .Status "passed"}}{{$p.PassLabel}}{{else if eq .Status "failed"}}{{$p.FailLabel}}{{else if eq .Status "timed_out"}}TIMED OUT{{else}}ERROR{{end}}</span>
+        <span class="console-status">{{statusLabel $p .Status}}</span>
         <span class="console-meta">exit {{if lt .ExitCode 0}}—{{else}}{{.ExitCode}}{{end}}</span>
         <span class="console-meta">{{duration .DurationMS}}</span>
         <span class="console-meta console-time">{{date .StartedAt}}</span>
@@ -189,7 +194,7 @@
       </div>
       {{if .Findings}}
       <ul class="console-issues">
-        {{range .Findings}}<li class="sev-row"><span class="sev-badge sev-{{.Severity}}">{{.Severity}}</span> {{if eq .Kind "secret"}}<span class="issue-loc">{{.Target}}{{if .Line}}:{{.Line}}{{end}}</span> <span class="issue-msg">Secret: {{.Title}}</span> <span class="issue-rule">{{.ID}}</span>{{else}}<span class="issue-loc">{{.Package}} {{.Installed}}</span> <span class="issue-msg">{{if .URL}}<a href="{{.URL}}" target="_blank" rel="noopener noreferrer">{{.ID}}</a>{{else}}{{.ID}}{{end}}{{if .Title}} — {{.Title}}{{end}}</span> <span class="issue-rule">{{if .Fixed}}fixed in {{.Fixed}}{{else}}no fix yet{{end}} · {{.Target}}</span>{{end}}</li>{{end}}
+        {{range .Findings}}<li class="sev-row"><span class="sev-badge sev-{{.Severity}}">{{.Severity}}</span> {{if eq .Kind "secret"}}<span class="issue-loc">{{.Target}}{{if .Line}}:{{.Line}}{{end}}</span> <span class="issue-msg">Secret: {{.Title}}</span> <span class="issue-rule">{{.ID}}</span>{{else if eq .Kind "misconfig"}}<span class="issue-loc">{{.Target}}{{if .Line}}:{{.Line}}{{end}}</span> <span class="issue-msg">{{.Title}}</span> <span class="issue-rule">{{.ID}}</span>{{else}}<span class="issue-loc">{{.Package}} {{.Installed}}</span> <span class="issue-msg">{{if .URL}}<a href="{{.URL}}" target="_blank" rel="noopener noreferrer">{{.ID}}</a>{{else}}{{.ID}}{{end}}{{if .Title}} — {{.Title}}{{end}}</span> <span class="issue-rule">{{if .Fixed}}fixed in {{.Fixed}}{{else}}no fix yet{{end}} · {{.Target}}</span>{{end}}</li>{{end}}
         {{if gt .Total (len .Findings)}}<li class="muted">… and {{sub .Total (len .Findings)}} more</li>{{end}}
       </ul>
       {{end}}
@@ -210,5 +215,23 @@
     </div>
     {{end}}
   </div>
+
+  {{if .History}}
+  <details class="history" {{if not .IsLatest}}open{{end}}>
+    <summary>History <span class="muted">({{len .History}})</span></summary>
+    <table class="table history-table">
+      <tbody>
+      {{range .History}}
+        <tr {{if and $p.HasRun (eq .ID $p.Run.ID)}}class="current" aria-current="true"{{end}}>
+          <td><a href="/projects/{{$p.ProjectID}}?{{$p.Kind}}={{.ID}}#{{$p.Kind}}-panel" class="hist-status hist-{{.Status}}">{{statusLabel $p .Status}}</a></td>
+          <td class="nowrap muted">{{date .StartedAt}}</td>
+          <td class="nowrap muted">{{duration .DurationMS}}</td>
+          <td class="muted">{{with .Summary}}{{.Total}} test{{if ne .Total 1}}s{{end}}{{if .Failed}} · {{.Failed}} failed{{end}}{{end}}{{with .Lint}}{{.Errors}} error{{if ne .Errors 1}}s{{end}} · {{.Warnings}} warning{{if ne .Warnings 1}}s{{end}}{{end}}{{with .Security}}{{.Total}} finding{{if ne .Total 1}}s{{end}}{{if .Critical}} · {{.Critical}} critical{{end}}{{if .High}} · {{.High}} high{{end}}{{end}}</td>
+        </tr>
+      {{end}}
+      </tbody>
+    </table>
+  </details>
+  {{end}}
 </section>
 {{end}}

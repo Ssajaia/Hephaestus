@@ -112,14 +112,27 @@ function initRunPanel(section) {
   const others = () => section.querySelectorAll("[data-console-result], [data-console-empty]");
   let timer = null;
 
-  const showRunning = (command) => {
+  const stopBtn = section.querySelector("[data-stop-run]");
+  const statusUrl = `/api/projects/${id}/runs/${kind}/status`;
+
+  const showRunning = (command, startedAt) => {
     others().forEach((el) => (el.hidden = true));
     section.querySelector("[data-running-command]").textContent = command;
     runningEl.hidden = false;
-    const start = Date.now();
-    const tick = () => (elapsedEl.textContent = `${Math.floor((Date.now() - start) / 1000)}s elapsed`);
+    const start = startedAt ? new Date(startedAt).getTime() : Date.now();
+    const tick = () => (elapsedEl.textContent = `${Math.max(0, Math.floor((Date.now() - start) / 1000))}s elapsed`);
+    clearInterval(timer);
     tick();
     timer = setInterval(tick, 1000);
+  };
+
+  // watch polls until the run has finished, then reloads to show its result.
+  const watch = async () => {
+    try {
+      const st = await apiRequest("GET", statusUrl);
+      if (!st.running) return location.reload();
+    } catch { /* keep trying */ }
+    setTimeout(watch, 1000);
   };
 
   const saveCommand = async () => {
@@ -160,9 +173,9 @@ function initRunPanel(section) {
     try {
       // An empty field keeps using the detected command.
       const command = (await saveCommand()) || detected;
-      showRunning(command);
-      await apiRequest("POST", `/api/projects/${id}/runs/${kind}`);
-      location.reload();
+      const st = await apiRequest("POST", `/api/projects/${id}/runs/${kind}`);
+      showRunning(st.command || command, st.startedAt);
+      watch();
     } catch (err) {
       clearInterval(timer);
       runningEl.hidden = true;
@@ -172,18 +185,28 @@ function initRunPanel(section) {
     }
   });
 
-  // A run started elsewhere (another tab): wait for a newer result.
+  stopBtn.addEventListener("click", async () => {
+    stopBtn.disabled = true;
+    try {
+      await apiRequest("POST", `/api/projects/${id}/runs/${kind}/stop`);
+    } catch (err) {
+      showError(errorEl, err.message);
+      stopBtn.disabled = false;
+    }
+  });
+
+  // A run already in progress (page opened or reloaded while it runs).
   if (section.dataset.running === "true") {
-    showRunning(input.value || input.dataset.detected);
-    const last = section.dataset.lastRun;
-    const poll = async () => {
-      try {
-        const run = await apiRequest("GET", `/api/projects/${id}/runs/${kind}/latest`);
-        if (String(run.id) !== last) return location.reload();
-      } catch { /* no run stored yet */ }
-      setTimeout(poll, 2000);
-    };
-    setTimeout(poll, 2000);
+    apiRequest("GET", statusUrl)
+      .then((st) => {
+        if (!st.running) return location.reload();
+        showRunning(st.command || input.value || input.dataset.detected, st.startedAt);
+        watch();
+      })
+      .catch(() => {
+        showRunning(input.value || input.dataset.detected);
+        watch();
+      });
   }
 }
 
@@ -249,6 +272,41 @@ function initStressPanel() {
     errEl.hidden = !run.error;
   };
 
+  const histEl = q("[data-stress-history]");
+  const histRows = q("[data-stress-history-rows]");
+  const loadHistory = async () => {
+    try {
+      const { runs } = await apiRequest("GET", `/api/projects/${id}/stress/runs`);
+      histEl.hidden = runs.length === 0;
+      q("[data-stress-history-count]").textContent = `(${runs.length})`;
+      histRows.replaceChildren(...runs.map((r) => {
+        const tr = document.createElement("tr");
+        const a = document.createElement("a");
+        a.href = "#stress-panel";
+        a.className = `hist-status hist-${r.status}`;
+        a.textContent = labels[r.status] || r.status.toUpperCase();
+        a.addEventListener("click", async (e) => {
+          e.preventDefault();
+          try { render(await apiRequest("GET", `/api/projects/${id}/stress/runs/${r.id}`)); }
+          catch (err) { showError(errorEl, err.message); }
+        });
+        const cells = [
+          a,
+          new Date(r.startedAt).toLocaleString(),
+          `${r.vus} VUs · ${r.durationS}s`,
+          `${r.requests.toLocaleString()} req · ${r.rps.toFixed(1)}/s · p95 ${fmtMs(r.p95Ms)} · ${r.failedPercent.toFixed(1)}% failed`,
+        ];
+        cells.forEach((c, i) => {
+          const td = document.createElement("td");
+          if (i) td.className = "muted";
+          td.append(c);
+          tr.append(td);
+        });
+        return tr;
+      }));
+    } catch { /* history is optional */ }
+  };
+
   const poll = async () => {
     clearTimeout(timer);
     try {
@@ -256,8 +314,10 @@ function initStressPanel() {
       render(run);
       setRunning(run.status === "running");
       if (run.status === "running") timer = setTimeout(poll, 1000);
+      else loadHistory();
     } catch (err) {
-      if (!/No stress tests/.test(err.message)) {
+      if (/No stress tests/.test(err.message)) loadHistory();
+      else {
         showError(errorEl, err.message);
         timer = setTimeout(poll, 2000);
       }
@@ -333,6 +393,14 @@ function initDockerPage() {
   const dialog = document.getElementById("docker-dialog");
   const dForm = dialog.querySelector("form");
   const dError = dialog.querySelector(".form-error");
+  const scannerSel = document.getElementById("docker-scanner");
+  try {
+    const saved = localStorage.getItem("heph.dockerScanner");
+    if (saved && [...scannerSel.options].some((o) => o.value === saved)) scannerSel.value = saved;
+  } catch { /* storage unavailable */ }
+  scannerSel.addEventListener("change", () => {
+    try { localStorage.setItem("heph.dockerScanner", scannerSel.value); } catch { /* ignore */ }
+  });
   const PAGE = 200;
   let findings = [];
   let shown = PAGE;
@@ -469,7 +537,7 @@ function initDockerPage() {
     }
   };
 
-  projectsBtn.addEventListener("click", () => start("/api/docker/scan-projects", undefined, errorEl));
+  projectsBtn.addEventListener("click", () => start("/api/docker/scan-projects", { scanner: scannerSel.value }, errorEl));
   document.querySelector("[data-docker-stop]").addEventListener("click", async () => {
     try {
       await apiRequest("POST", "/api/docker/stop");
@@ -508,7 +576,7 @@ function initDockerPage() {
       showError(dError, "Enter an image name or a path.");
       return;
     }
-    if (await start("/api/docker/scan", { kind: dForm.elements.kind.value, target }, dError)) {
+    if (await start("/api/docker/scan", { kind: dForm.elements.kind.value, target, scanner: scannerSel.value }, dError)) {
       input.value = "";
       dialog.close();
     }

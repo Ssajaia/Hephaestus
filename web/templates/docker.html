@@ -2,6 +2,12 @@
 <header class="page-head">
   <h1>Docker</h1>
   <div class="head-actions">
+    <label class="scanner-pick">Scanner
+      <select id="docker-scanner" aria-label="Scanner">
+        <option value="trivy">Trivy: images + Dockerfiles</option>
+        <option value="grype">Grype: images only</option>
+      </select>
+    </label>
     <button class="btn primary" type="button" data-docker-projects>Scan project Dockerfiles</button>
     <button class="btn" type="button" data-docker-open>Scan other…</button>
   </div>
@@ -26,7 +32,7 @@
   <div class="empty" data-empty>
     <p class="empty-title">Nothing scanned yet</p>
     <p class="muted">“Scan project Dockerfiles” checks every Dockerfile in your registered projects and the images they are built from. “Scan other…” scans one image or Dockerfile.</p>
-    <p class="muted">Requires <a href="https://trivy.dev" target="_blank" rel="noopener noreferrer">Trivy</a> on this machine. The first scan downloads its vulnerability database.</p>
+    <p class="muted">Requires <a href="https://trivy.dev" target="_blank" rel="noopener noreferrer">Trivy</a> or <a href="https://github.com/anchore/grype" target="_blank" rel="noopener noreferrer">Grype</a> on this machine, depending on the scanner you pick. The first scan downloads the scanner's vulnerability database.</p>
   </div>
   <table class="table" data-targets hidden>
     <thead><tr><th>Target</th><th>Result</th><th>Scanned</th><th></th></tr></thead>

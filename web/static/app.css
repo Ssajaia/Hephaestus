@@ -230,3 +230,18 @@ dialog input[type=text] { width: 100%; }
 .choice label { display: inline-flex; gap: 6px; align-items: center; margin: 0; }
 .dialog-actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 16px; }
 .finding-list li .sev-badge { align-self: start; }
+.scanner-pick { display: inline-flex; align-items: center; gap: 8px; color: var(--muted); font-size: 12px; }
+.scanner-pick select { height: 32px; background: var(--bg); color: var(--text); border: 1px solid var(--border); border-radius: var(--radius); padding: 0 8px; font: inherit; }
+
+/* Run history and background runs */
+.history { margin-top: 1rem; border-top: 1px solid var(--border, #2a2f3a); padding-top: .6rem; }
+.history summary { cursor: pointer; font-weight: 600; }
+.history-table { margin-top: .5rem; width: 100%; }
+.history-table tr.current { background: rgba(127, 127, 127, .12); }
+.history-table .nowrap { white-space: nowrap; }
+.hist-status { font-weight: 600; text-decoration: none; }
+.hist-passed, .hist-done { color: #2ea043; }
+.hist-failed, .hist-error, .hist-timed_out { color: #f85149; }
+.hist-stopped { color: #d29922; }
+.console-stop { margin-left: auto; }
+.older-run { margin: .5rem 0; font-size: .9rem; }
