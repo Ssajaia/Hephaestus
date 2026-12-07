@@ -25,6 +25,7 @@ judging whether something is a vulnerability:
 - **Running tests, code quality checks and security scans executes
   commands** on the machine with the permissions of the user running Heph.
   This is intended behavior, not a vulnerability.
+- Runs execute in the background and can be stopped; stopping kills the process (and removes the container in Docker mode). Runs in progress at shutdown are saved as stopped. History stores output of the last 20 runs per kind in the local database.
 - With a **Docker image** set, commands run in a container with the project
   mounted at `/work` (read-only for security scans). A container is not a
   full sandbox: tests still run the project's own code with access to that
