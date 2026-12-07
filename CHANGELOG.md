@@ -5,7 +5,52 @@ All notable changes to this project are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [Unreleased]
+## [0.7.0] - 2026-12-07
+
+### Added
+
+- **More scanners, no single-vendor dependency.** The Security panel now also
+  suggests Grype (`grype dir:. -o json`) and OSV-Scanner
+  (`osv-scanner scan source -r --format json .`) next to Trivy. The output
+  format (Trivy, Grype or OSV JSON) is detected automatically, so any of them
+  can be typed into the command field. Findings from all three are shown the
+  same way.
+- The Docker page has a **scanner** choice (Trivy or Grype). Grype scans
+  images only; Dockerfile misconfiguration checks stay with Trivy.
+- **Background runs with Stop.** Test, lint and security runs no longer block
+  the request. The panel shows elapsed time and a **Stop** button, and keeps
+  following the run if the page is reloaded. A stopped run is saved with the
+  status `stopped`. Runs still in progress when Heph shuts down are saved as
+  stopped.
+- **Run history.** The last 20 runs per kind are listed under each panel;
+  selecting one shows its full output. Stress tests keep a history as well,
+  with per-run metrics and charts.
+- API: `GET /api/projects/{id}/runs/{kind}` (history),
+  `GET /api/projects/{id}/runs/{kind}/{runId}`,
+  `GET /api/projects/{id}/runs/{kind}/status`,
+  `POST /api/projects/{id}/runs/{kind}/stop`,
+  `GET /api/projects/{id}/stress/runs`,
+  `GET /api/projects/{id}/stress/runs/{runId}`.
+
+  stopped Docker run removes its container.
+
+### Changed
+
+- `POST /api/projects/{id}/runs/{kind}` (and the older
+  `POST /api/projects/{id}/test-runs`) now returns `202 Accepted` with
+  `{running, startedAt, command}` instead of waiting for the result. Poll
+  `.../status`, then read `.../latest`. Starting a run of a kind that is
+  already running returns `409`.
+- Run status `stopped` is new, alongside `passed`, `failed`, `error` and
+  `timed_out`.
+
+### Unverified against real tools
+
+- The Grype and OSV-Scanner parsers follow the documented JSON schemas and are
+  tested with sample output, not with the tools themselves. The OSV-Scanner
+  command line (`scan source`) follows its v2 documentation.
+
+## [0.6.5] - 2026-12-07
 
 ### Added
 
@@ -172,7 +217,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Tests for configuration, database, project registration and HTTP handlers.
 - GitHub Actions workflow building and testing on Linux, Windows and macOS.
 
-[0.6.5]: https://github.com/Ssajaia/Hephaestus/compare/v0.6.4...HEAD
+[Unreleased]: https://github.com/Ssajaia/Hephaestus/compare/v0.7.0...HEAD
+[0.7.0]: https://github.com/Ssajaia/Hephaestus/compare/v0.6.5...v0.7.0
+[0.6.5]: https://github.com/Ssajaia/Hephaestus/compare/v0.6.4...v0.6.5
 [0.6.4]: https://github.com/Ssajaia/Hephaestus/compare/v0.4.0...v0.6.4
 [0.4.0]: https://github.com/Ssajaia/Hephaestus/compare/v0.3.0...v0.4.0
 [0.3.0]: https://github.com/Ssajaia/Hephaestus/compare/v0.2.0...v0.3.0
